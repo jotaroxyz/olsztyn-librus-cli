@@ -75,11 +75,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          $previousTag = git describe --tags --abbrev=0 2>$null
+          if ($LASTEXITCODE -eq 0 -and $previousTag) {
+            $changes = (git log "$previousTag..HEAD" --no-merges --pretty=format:"- %s (%h)") -join "`n"
+            $compare = "https://github.com/${{ github.repository }}/compare/$previousTag...${{ steps.version.outputs.tag }}"
+          } else {
+            $changes = (git log --no-merges --pretty=format:"- %s (%h)") -join "`n"
+            $compare = "https://github.com/${{ github.repository }}/commits/${{ steps.version.outputs.tag }}"
+          }
+          $notes = "Instalator: librus-setup.exe. Po instalacji uruchom: librus login.`n`n## Zmiany`n$changes`n`n**Pełna historia**: $compare"
           $arguments = @(
             "release", "create", "${{ steps.version.outputs.tag }}",
             "dist/librus-setup.exe",
             "--title", "librus-cli ${{ steps.version.outputs.version }}",
-            "--generate-notes"
+            "--notes", $notes
           )
           if ("${{ steps.version.outputs.tag_exists }}" -ne "true") {
             $arguments += @("--target", "${{ github.sha }}")
