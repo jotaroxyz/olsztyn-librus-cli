@@ -76,6 +76,10 @@ Wynik powstaje z wpisów API Librusa, nie z oficjalnych statystyk szkoły. API m
 
 Domyślnie: `(obecności + spóźnienia) / (obecności + spóźnienia + nieobecności U i NU)`. Zwolnienia są poza procentem.
 
+## Aktualizacje
+
+Program sprawdza najwyżej raz na 15 minut, czy jest nowsza wersja, i wypisuje jednolinijkową informację z linkiem do pobrania. `--help` i `uninstall` nie sprawdzają. Brak internetu nic nie psuje: program działa normalnie i nic nie wypisuje.
+
 ## Build
 
 Wymagania: Go 1.27+ i Inno Setup 6.

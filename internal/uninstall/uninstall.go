@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"librus/internal/session"
+	"librus/internal/update"
 )
 
 // Run removes saved data and launches the Inno Setup uninstaller after the
@@ -22,6 +23,9 @@ func Run(ctx context.Context, store *session.Store) error {
 	if store != nil {
 		if err := store.Delete(); err != nil {
 			errs = append(errs, fmt.Errorf("nie można usunąć sesji: %w", err))
+		}
+		if store.Path != "" {
+			_ = os.Remove(filepath.Join(filepath.Dir(store.Path), update.CacheFile))
 		}
 	}
 	cleanupTemp()

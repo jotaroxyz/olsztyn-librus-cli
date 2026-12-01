@@ -11,6 +11,8 @@ import (
 	"librus/internal/render"
 	"librus/internal/session"
 	"librus/internal/uninstall"
+	"librus/internal/update"
+	"librus/internal/version"
 )
 
 func main() {
@@ -24,5 +26,20 @@ func main() {
 		NewClient: librus.NewClient,
 		Uninstall: uninstall.Run,
 	}
-	os.Exit(cli.Run(ctx, os.Args[1:], deps))
+	code := cli.Run(ctx, os.Args[1:], deps)
+	if code != 130 && shouldCheckUpdate(os.Args[1:]) {
+		update.Notify(ctx, version.Version, os.Stderr, update.DefaultCachePath())
+	}
+	os.Exit(code)
+}
+
+func shouldCheckUpdate(args []string) bool {
+	if len(args) == 0 {
+		return true
+	}
+	switch args[0] {
+	case "help", "-h", "--help", "uninstall":
+		return false
+	}
+	return true
 }
