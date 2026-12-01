@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"os"
 	"os/signal"
 
@@ -27,21 +28,9 @@ func main() {
 		Login:     browser.Login,
 		NewClient: librus.NewClient,
 		Uninstall: uninstall.Run,
+		NotifyUpdate: func(ctx context.Context, w io.Writer) {
+			update.Notify(ctx, version.Version, w, update.DefaultCachePath())
+		},
 	}
-	code := cli.Run(ctx, os.Args[1:], deps)
-	if code != 130 && shouldCheckUpdate(os.Args[1:]) {
-		update.Notify(ctx, version.Version, os.Stderr, update.DefaultCachePath())
-	}
-	os.Exit(code)
-}
-
-func shouldCheckUpdate(args []string) bool {
-	if len(args) == 0 {
-		return true
-	}
-	switch args[0] {
-	case "help", "-h", "--help", "uninstall":
-		return false
-	}
-	return true
+	os.Exit(cli.Run(ctx, os.Args[1:], deps))
 }

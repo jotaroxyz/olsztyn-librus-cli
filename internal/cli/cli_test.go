@@ -5,6 +5,8 @@ package cli
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -37,13 +39,9 @@ func runCLI(t *testing.T, args []string, deps Deps) (int, string, string) {
 
 func saveTestState(t *testing.T, store *session.Store) {
 	t.Helper()
-	state := &session.State{
-		Version:   1,
-		UserAgent: "test",
-		Cookies: []session.Cookie{{
-			Name: "DZIENNIKSID", Value: "x", Domain: "synergia.edukacja.olsztyn.eu", Path: "/",
-		}},
-	}
+	state := session.NewState("test", []session.Cookie{{
+		Name: "DZIENNIKSID", Value: "x", Domain: "synergia.edukacja.olsztyn.eu",
+	}})
 	if err := store.Save(state); err != nil {
 		t.Fatal(err)
 	}
@@ -101,13 +99,9 @@ func TestLoginSavesSession(t *testing.T) {
 	deps := Deps{
 		Store: store,
 		Login: func(context.Context) (*session.State, error) {
-			return &session.State{
-				Version:   1,
-				UserAgent: "test",
-				Cookies: []session.Cookie{{
-					Name: "DZIENNIKSID", Value: "x", Domain: "synergia.edukacja.olsztyn.eu", Path: "/",
-				}},
-			}, nil
+			return session.NewState("test", []session.Cookie{{
+				Name: "DZIENNIKSID", Value: "x", Domain: "synergia.edukacja.olsztyn.eu",
+			}}), nil
 		},
 	}
 
@@ -180,10 +174,9 @@ func TestUnexpectedArgument(t *testing.T) {
 	}
 }
 
-func TestFrekwencjaEndToEnd(t *testing.T) {
-	store := testStore(t)
-	saveTestState(t, store)
-
+// attendanceServer serves one attendance record with its lesson names.
+func attendanceServer(t *testing.T) Deps {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/gateway/api/2.0/Attendances"):
@@ -199,8 +192,10 @@ func TestFrekwencjaEndToEnd(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	defer server.Close()
+	t.Cleanup(server.Close)
 
+	store := testStore(t)
+	saveTestState(t, store)
 	deps := Deps{
 		Store: store,
 		NewClient: func(*session.State) *librus.Client {
@@ -211,6 +206,11 @@ func TestFrekwencjaEndToEnd(t *testing.T) {
 			}
 		},
 	}
+	return deps
+}
+
+func TestFrekwencjaEndToEnd(t *testing.T) {
+	deps := attendanceServer(t)
 
 	for _, tc := range []struct {
 		args  []string
@@ -265,6 +265,74 @@ func TestUninstallYes(t *testing.T) {
 	}
 	if !strings.Contains(out, "Uruchomiono deinstalator") {
 		t.Fatalf("out = %q", out)
+	}
+}
+
+func TestHelpDoesNotNotifyUpdate(t *testing.T) {
+	notified := 0
+	deps := Deps{NotifyUpdate: func(context.Context, io.Writer) { notified++ }}
+
+	for _, args := range [][]string{{"help"}, {"--help"}, {}} {
+		if code, _, _ := runCLI(t, args, deps); code != 0 {
+			t.Fatalf("args=%v code=%d", args, code)
+		}
+	}
+	if notified != 0 {
+		t.Fatalf("NotifyUpdate called %d times for help", notified)
+	}
+}
+
+func TestFrekwencjaNotifiesUpdate(t *testing.T) {
+	deps := attendanceServer(t)
+	var notified []string
+	deps.NotifyUpdate = func(_ context.Context, w io.Writer) {
+		notified = append(notified, "called")
+		fmt.Fprintln(w, "nowa wersja")
+	}
+
+	code, _, errOut := runCLI(t, []string{"frekwencja"}, deps)
+	if code != 0 {
+		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+	if len(notified) != 1 {
+		t.Fatalf("NotifyUpdate called %d times, want 1", len(notified))
+	}
+	if !strings.Contains(errOut, "nowa wersja") {
+		t.Fatalf("notice not written to stderr: %q", errOut)
+	}
+}
+
+func TestInterruptedLoginDoesNotNotifyUpdate(t *testing.T) {
+	notified := 0
+	deps := Deps{
+		Store:        testStore(t),
+		Login:        func(context.Context) (*session.State, error) { return nil, context.Canceled },
+		NotifyUpdate: func(context.Context, io.Writer) { notified++ },
+	}
+
+	code, _, _ := runCLI(t, []string{"login"}, deps)
+	if code != ExitInterrupted {
+		t.Fatalf("code = %d, want %d", code, ExitInterrupted)
+	}
+	if notified != 0 {
+		t.Fatalf("NotifyUpdate called %d times after interrupt", notified)
+	}
+}
+
+func TestUninstallYesDoesNotNotifyUpdate(t *testing.T) {
+	notified := 0
+	deps := Deps{
+		Store:        testStore(t),
+		Uninstall:    func(context.Context, *session.Store) error { return nil },
+		NotifyUpdate: func(context.Context, io.Writer) { notified++ },
+	}
+
+	code, _, errOut := runCLI(t, []string{"uninstall", "--yes"}, deps)
+	if code != 0 {
+		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+	if notified != 0 {
+		t.Fatalf("NotifyUpdate called %d times for uninstall", notified)
 	}
 }
 
