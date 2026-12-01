@@ -81,7 +81,7 @@ Domyślnie: `(obecności + spóźnienia) / (obecności + spóźnienia + nieobecn
 Wymagania: Go 1.27+ i Inno Setup 6.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\build.ps1 -Version 1.2.0
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -Version 1.2.1
 ```
 
 Wynik:
