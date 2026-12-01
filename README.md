@@ -1,10 +1,13 @@
-# librus
+# librus-cli
+
+[![Downloads](https://img.shields.io/github/downloads/jotaroxyz/olsztyn-librus-cli/total?style=for-the-badge&logo=github)](https://github.com/jotaroxyz/olsztyn-librus-cli/releases/latest)
+[![Release](https://img.shields.io/github/v/release/jotaroxyz/olsztyn-librus-cli?style=for-the-badge&logo=github)](https://github.com/jotaroxyz/olsztyn-librus-cli/releases/latest/)
 
 Nieoficjalne CLI do Librusa dla wariantu olsztyńskiego (`synergia.edukacja.olsztyn.eu`).
 
 ## Wymagania
 
-Windows 10/11 i Microsoft Edge. Zainstalowany program nie wymaga Pythona ani Go.
+Windows 10/11 i Microsoft Edge. Zainstalowany program nie wymaga Go.
 
 ## Instalacja
 
@@ -18,6 +21,16 @@ Po instalacji otwórz **nowy** terminal — dopiero wtedy zadziała `librus`.
 
 ## Użycie
 
+| Polecenie | Działanie |
+| --- | --- |
+| `librus login` | Otwiera Edge na stronie logowania i zapisuje sesję. |
+| `librus frekwencja` | Pokazuje frekwencję z zapisanej sesji. |
+| `librus frekwencja --m listopad` | Ogranicza wynik do wybranego miesiąca. |
+| `librus logout` | Usuwa zapisaną sesję. |
+| `librus uninstall` | Usuwa program, wpis PATH i wszystkie dane. |
+
+Przykłady:
+
 ```sh
 librus login
 librus frekwencja
@@ -29,15 +42,13 @@ librus logout
 librus uninstall
 ```
 
-`librus login` otwiera widoczne okno Edge na stronie logowania. Zaloguj się ręcznie; program nie pyta o hasło i go nie zapisuje. Po wykryciu sesji okno się zamyka, a sesja zostaje zapisana.
+**Logowanie.** `librus login` otwiera widoczne okno Edge na stronie logowania. Zaloguj się ręcznie; program nie pyta o hasło i go nie zapisuje. Po wykryciu sesji okno się zamyka, a sesja zostaje zapisana.
 
-Pozostałe polecenia wymagają zapisanej sesji. Jeśli jej nie ma albo wygasła, program powie: `Uruchom: librus login`. `librus frekwencja` nigdy nie otwiera przeglądarki sam.
+**Sesja.** Pozostałe polecenia wymagają zapisanej sesji. Jeśli jej nie ma albo wygasła, program powie: `Uruchom: librus login`. `librus frekwencja` nigdy nie otwiera przeglądarki sam.
 
-`--m` przyjmuje polskie i angielskie nazwy miesięcy, skróty oraz liczby 1–12. `--year` jest opcjonalny; bez niego liczy się każdy pasujący miesiąc w pobranych danych.
+**Miesiące.** `--m` przyjmuje polskie i angielskie nazwy miesięcy, skróty oraz liczby 1–12. `--year` jest opcjonalny; bez niego liczy się każdy pasujący miesiąc w pobranych danych.
 
-`librus logout` usuwa zapisaną sesję.
-
-`librus uninstall` usuwa program, wpis PATH i wszystkie dane: sesję oraz starą sesję z `%LOCALAPPDATA%\frekwencja`. Domyślnie pyta o potwierdzenie; `--yes` pomija pytanie. Deinstalator uruchamia się po zakończeniu polecenia i może potrwać kilka sekund.
+**Deinstalacja.** `librus uninstall` usuwa program, wpis PATH i wszystkie dane: sesję oraz starą sesję z `%LOCALAPPDATA%\frekwencja`. Domyślnie pyta o potwierdzenie; `--yes` pomija pytanie. Deinstalator uruchamia się po zakończeniu polecenia i może potrwać kilka sekund.
 
 Deinstalacja przez Ustawienia Windows usuwa program i wpis PATH, ale zostawia `session.dat`. Użyj `librus uninstall`, jeśli chcesz usunąć również dane. Jeśli uruchamiasz `dist\librus.exe` bez instalatora, polecenie usunie dane, ale plik exe trzeba usunąć ręcznie.
 
@@ -61,7 +72,7 @@ Wynik powstaje z wpisów API Librusa, nie z oficjalnych statystyk szkoły. API m
 
 Domyślnie: `(obecności + spóźnienia) / (obecności + spóźnienia + nieobecności U i NU)`. Zwolnienia są poza procentem.
 
-## Budowanie
+## Build
 
 Wymagania: Go 1.27+ i Inno Setup 6.
 
@@ -82,15 +93,15 @@ Testy:
 go test ./...
 ```
 
-## Wydania
-
-Wersja aplikacji jest w `internal/version/version.go`. Po podniesieniu wersji i pushu na `main` workflow `.github/workflows/release.yml` sprawdza, czy istnieje release `v<wersja>`. Jeśli nie, buduje `dist/librus-setup.exe`, tworzy tag i publikuje release z automatycznie wygenerowanymi notatkami. Jeśli release już istnieje, workflow nic nie robi. Pierwszy push po dodaniu workflow opublikuje bieżącą wersję, jeśli nie ma dla niej release.
-
-Workflow można też uruchomić ręcznie (`workflow_dispatch`) z gałęzi `main`. Wersja z `internal/version/version.go` jest przekazywana do `build.ps1` i instalatora, więc to ona jest źródłem prawdy.
-
-## Problemy
+## Common issues
 
 - `nie znaleziono Microsoft Edge` — zainstaluj Edge.
 - `Sesja wygasła` — uruchom `librus login`.
 - `librus` nie jest rozpoznawane — otwórz nowy terminal po instalacji.
 - SmartScreen — instalator i program nie są podpisane certyfikatem; Windows może pokazać ostrzeżenie.
+
+## Licencja
+
+Kod i oryginalne materiały: © 2026 Ren. Projekt jest udostępniany na licencji [MIT](LICENSE); informacje o zależnościach i znakach towarowych są w [NOTICE.md](NOTICE.md). Program można pobierać i używać bezpłatnie, ale informacja o prawach autorskich musi pozostać.
+
+Wkład w projekt: [CONTRIBUTING.md](CONTRIBUTING.md).
