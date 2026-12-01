@@ -26,7 +26,9 @@ VersionInfoVersion={#AppVersion}.0
 
 [Files]
 Source: "..\dist\librus.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+
+[Run]
+Filename: "{cmd}"; Parameters: "/k ""{app}\librus.exe"" --help"; Description: "Uruchom librus-cli w nowym terminalu"; Flags: postinstall nowait skipifsilent
 
 [Code]
 function NeedsAddPath(Entry: string): Boolean;

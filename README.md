@@ -15,7 +15,8 @@ Uruchom `librus-setup.exe`. Instalator:
 
 - instaluje program w `%LOCALAPPDATA%\librus-cli`,
 - dodaje ten katalog do PATH użytkownika,
-- nie wymaga uprawnień administratora.
+- nie wymaga uprawnień administratora,
+- opcjonalnie otwiera nowy terminal z `librus --help`.
 
 Po instalacji otwórz **nowy** terminal — dopiero wtedy zadziała `librus`.
 

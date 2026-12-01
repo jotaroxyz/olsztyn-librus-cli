@@ -35,7 +35,7 @@ or `render` word it. The one deliberate exception is `--m`/`--semestr` validatio
 in `librus/month.go` and `semester.go`, whose hint is part of the flag contract.
 
 **The install directory is the data directory.** The installer writes
-`librus.exe`, `README.md` and `unins*.exe` into `%LOCALAPPDATA%\librus-cli`
+`librus.exe` and `unins*.exe` into `%LOCALAPPDATA%\librus-cli`
 (`installer/librus.iss`), and the session and update cache live in the same
 folder. The installer also adds that folder to the user PATH and removes the entry
 on uninstall.
