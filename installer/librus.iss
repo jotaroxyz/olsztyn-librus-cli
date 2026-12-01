@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "1.3.0"
+  #error Zdefiniuj AppVersion, np. ISCC /DAppVersion=x.y.z installer\librus.iss; build.ps1 robi to automatycznie.
 #endif
 
 [Setup]

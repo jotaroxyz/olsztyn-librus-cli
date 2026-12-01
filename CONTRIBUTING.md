@@ -19,8 +19,11 @@ Thanks for helping improve librus-cli.
 
 ```sh
 go test ./...
-powershell -ExecutionPolicy Bypass -File .\build.ps1 -Version <version>
+powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
+
+The version is read from `internal/version/version.go`; bumping it there is what
+triggers the release workflow.
 
 Run `gofmt` on changed Go files. Add or update tests for behavior changes. Keep
 the CLI output and error messages in Polish, matching the existing style.

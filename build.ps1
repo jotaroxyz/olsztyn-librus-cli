@@ -1,9 +1,11 @@
-param(
-    [string]$Version = "1.3.0"
-)
-
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
+
+$content = Get-Content -Raw internal/version/version.go
+if ($content -notmatch 'Version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"') {
+    throw "Nie znaleziono wersji w internal/version/version.go"
+}
+$version = $Matches[1]
 
 $go = "C:\Program Files\Go\bin\go.exe"
 if (-not (Test-Path $go)) {
@@ -21,7 +23,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 New-Item -ItemType Directory -Force -Path dist | Out-Null
-& $go build -trimpath -ldflags "-s -w -X librus/internal/version.Version=$Version" -o dist\librus.exe .
+& $go build -trimpath -ldflags "-s -w -X librus/internal/version.Version=$version" -o dist\librus.exe .
 if ($LASTEXITCODE -ne 0) {
     throw "go build failed"
 }
@@ -37,7 +39,7 @@ if (-not $iscc) {
     throw "Nie znaleziono Inno Setup 6 (ISCC.exe). Zainstaluj Inno Setup 6."
 }
 
-& $iscc "/DAppVersion=$Version" "installer\librus.iss"
+& $iscc "/DAppVersion=$version" "installer\librus.iss"
 if ($LASTEXITCODE -ne 0) {
     throw "ISCC failed"
 }
