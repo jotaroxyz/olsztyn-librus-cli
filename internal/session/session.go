@@ -8,20 +8,26 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"librus/internal/appdata"
 )
 
-// ErrNoSession means there is no usable saved session.
-var ErrNoSession = errors.New("brak zapisanej sesji")
+var (
+	// ErrNoSession means there is no usable saved session.
+	ErrNoSession = errors.New("brak zapisanej sesji")
+	// ErrSessionCorrupt means the saved session cannot be decrypted or decoded.
+	ErrSessionCorrupt = errors.New("nieprawidłowy plik sesji")
+	// ErrSessionVersion means the saved session has an unsupported version.
+	ErrSessionVersion = errors.New("nieobsługiwany format sesji")
+)
+
+// StateVersion is the version of the State format written by this build.
+const StateVersion = 1
 
 type Cookie struct {
-	Name     string  `json:"name"`
-	Value    string  `json:"value"`
-	Domain   string  `json:"domain"`
-	Path     string  `json:"path"`
-	Expires  float64 `json:"expires"`
-	HTTPOnly bool    `json:"httpOnly"`
-	Secure   bool    `json:"secure"`
-	SameSite string  `json:"sameSite,omitempty"`
+	Name   string `json:"name"`
+	Value  string `json:"value"`
+	Domain string `json:"domain"`
 }
 
 type State struct {
@@ -30,28 +36,21 @@ type State struct {
 	Cookies   []Cookie `json:"cookies"`
 }
 
+// NewState returns a State with the current version.
+func NewState(userAgent string, cookies []Cookie) *State {
+	return &State{Version: StateVersion, UserAgent: userAgent, Cookies: cookies}
+}
+
 type Store struct {
 	Path       string
 	LegacyPath string
 }
 
 func DefaultStore() *Store {
-	dir := localAppData()
 	return &Store{
-		Path:       filepath.Join(dir, "librus-cli", "session.dat"),
-		LegacyPath: filepath.Join(dir, "frekwencja", "session.json"),
+		Path:       appdata.File("session.dat"),
+		LegacyPath: filepath.Join(appdata.BaseDir(), "frekwencja", "session.json"),
 	}
-}
-
-func localAppData() string {
-	if p := os.Getenv("LOCALAPPDATA"); p != "" {
-		return p
-	}
-	if p, err := os.UserCacheDir(); err == nil {
-		return p
-	}
-	home, _ := os.UserHomeDir()
-	return home
 }
 
 // Load returns the saved session. A missing new file falls back to the legacy
@@ -62,11 +61,14 @@ func (s *Store) Load() (*State, error) {
 	if err == nil {
 		plain, err := open(data)
 		if err != nil {
-			return nil, fmt.Errorf("nie można odszyfrować sesji: %w", err)
+			return nil, fmt.Errorf("%w: %w", ErrSessionCorrupt, err)
 		}
 		var state State
 		if err := json.Unmarshal(plain, &state); err != nil {
-			return nil, fmt.Errorf("nieprawidłowy plik sesji: %w", err)
+			return nil, fmt.Errorf("%w: %w", ErrSessionCorrupt, err)
+		}
+		if state.Version != StateVersion {
+			return nil, fmt.Errorf("%w: %d", ErrSessionVersion, state.Version)
 		}
 		return &state, nil
 	}
@@ -86,7 +88,7 @@ func (s *Store) Load() (*State, error) {
 	if err := json.Unmarshal(legacy, &old); err != nil {
 		return nil, ErrNoSession
 	}
-	state := &State{Version: 1, Cookies: old.Cookies}
+	state := NewState("", old.Cookies)
 	if err := s.Save(state); err == nil {
 		_ = os.Remove(s.LegacyPath)
 	}
@@ -104,7 +106,7 @@ func (s *Store) Save(state *State) error {
 		return fmt.Errorf("nie można zaszyfrować sesji: %w", err)
 	}
 	dir := filepath.Dir(s.Path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(dir, appdata.DirMode); err != nil {
 		return fmt.Errorf("nie można utworzyć katalogu sesji: %w", err)
 	}
 	tmp, err := os.CreateTemp(dir, ".session-*.tmp")
@@ -117,7 +119,7 @@ func (s *Store) Save(state *State) error {
 		os.Remove(tmpName)
 		return err
 	}
-	_ = tmp.Chmod(0o600)
+	_ = tmp.Chmod(appdata.FileMode)
 	if err := tmp.Close(); err != nil {
 		os.Remove(tmpName)
 		return err

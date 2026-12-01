@@ -52,7 +52,7 @@ librus uninstall
 
 **Semestry.** `--semestr 1` oznacza wrzesień–styczeń, `--semestr 2` luty–czerwiec. Lipiec i sierpień nie należą do żadnego semestru. `--m` i `--semestr` wykluczają się.
 
-**Deinstalacja.** `librus uninstall` usuwa program, wpis PATH i wszystkie dane: sesję oraz starą sesję z `%LOCALAPPDATA%\frekwencja`. Domyślnie pyta o potwierdzenie; `--yes` pomija pytanie. Deinstalator uruchamia się po zakończeniu polecenia i może potrwać kilka sekund.
+**Deinstalacja.** `librus uninstall` usuwa program, wpis PATH i wszystkie dane: sesję, pamięć podręczną aktualizacji oraz starą sesję z `%LOCALAPPDATA%\frekwencja`. Domyślnie pyta o potwierdzenie; `--yes` pomija pytanie. Deinstalator uruchamia się po zakończeniu polecenia i może potrwać kilka sekund.
 
 Deinstalacja przez Ustawienia Windows usuwa program i wpis PATH, ale zostawia `session.dat`. Użyj `librus uninstall`, jeśli chcesz usunąć również dane. Jeśli uruchamiasz `dist\librus.exe` bez instalatora, polecenie usunie dane, ale plik exe trzeba usunąć ręcznie.
 

@@ -9,7 +9,20 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"librus/internal/appdata"
 )
+
+func TestDefaultStorePaths(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	store := DefaultStore()
+	if want := appdata.File("session.dat"); store.Path != want {
+		t.Fatalf("Path = %q, want %q", store.Path, want)
+	}
+	if !strings.HasSuffix(store.LegacyPath, filepath.Join("frekwencja", "session.json")) {
+		t.Fatalf("LegacyPath = %q", store.LegacyPath)
+	}
+}
 
 func testStore(t *testing.T) *Store {
 	t.Helper()
@@ -22,14 +35,10 @@ func testStore(t *testing.T) *Store {
 
 func TestSaveLoadDelete(t *testing.T) {
 	store := testStore(t)
-	state := &State{
-		Version:   1,
-		UserAgent: "test-ua",
-		Cookies: []Cookie{{
-			Name: "DZIENNIKSID", Value: "secret-cookie-value",
-			Domain: "synergia.edukacja.olsztyn.eu", Path: "/", Secure: true, HTTPOnly: true,
-		}},
-	}
+	state := NewState("test-ua", []Cookie{{
+		Name: "DZIENNIKSID", Value: "secret-cookie-value",
+		Domain: "synergia.edukacja.olsztyn.eu",
+	}})
 	if err := store.Save(state); err != nil {
 		t.Fatal(err)
 	}
@@ -108,10 +117,23 @@ func TestCorruptSessionIsKept(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := store.Load(); err == nil {
-		t.Fatal("Load accepted corrupt session")
+	if _, err := store.Load(); !errors.Is(err, ErrSessionCorrupt) {
+		t.Fatalf("Load = %v, want ErrSessionCorrupt", err)
 	}
 	if _, err := os.Stat(store.Path); err != nil {
 		t.Fatalf("corrupt session was removed: %v", err)
+	}
+}
+
+func TestLoadRejectsUnknownVersion(t *testing.T) {
+	store := testStore(t)
+	state := NewState("test-ua", nil)
+	state.Version = StateVersion + 1
+	if err := store.Save(state); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := store.Load(); !errors.Is(err, ErrSessionVersion) {
+		t.Fatalf("Load = %v, want ErrSessionVersion", err)
 	}
 }

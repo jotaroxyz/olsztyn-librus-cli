@@ -34,3 +34,21 @@ func TestEdgePathIgnoresMissingOverride(t *testing.T) {
 		t.Fatalf("edgePath() returned non-file %q", got)
 	}
 }
+
+func TestCleanupProfiles(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMP", tmp)
+	t.Setenv("TEMP", tmp)
+
+	dir, err := os.MkdirTemp("", profilePrefix+"*")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := CleanupProfiles(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("profile %q still exists: %v", dir, err)
+	}
+}

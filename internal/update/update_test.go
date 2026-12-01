@@ -216,3 +216,25 @@ func freezeNow(t *testing.T, at time.Time) {
 	now = func() time.Time { return at }
 	t.Cleanup(func() { now = old })
 }
+
+func TestRemoveCache(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("LOCALAPPDATA", base)
+	path := DefaultCachePath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := RemoveCache(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("cache still exists: %v", err)
+	}
+	if err := RemoveCache(); err != nil {
+		t.Fatalf("second RemoveCache: %v", err)
+	}
+}

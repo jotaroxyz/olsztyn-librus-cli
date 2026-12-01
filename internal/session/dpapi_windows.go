@@ -3,7 +3,6 @@
 package session
 
 import (
-	"errors"
 	"runtime"
 	"syscall"
 	"unsafe"
@@ -75,7 +74,7 @@ func seal(plain []byte) ([]byte, error) {
 
 func open(blob []byte) ([]byte, error) {
 	if len(blob) < len(magic) || string(blob[:len(magic)]) != magic {
-		return nil, errors.New("nieprawidłowy format pliku sesji")
+		return nil, ErrSessionCorrupt
 	}
 	in := newBlob(blob[len(magic):])
 	ent := newBlob(entropy)

@@ -22,6 +22,9 @@ const (
 	pollInterval = 1500 * time.Millisecond
 )
 
+// profilePrefix names the throwaway Edge profile directories.
+const profilePrefix = "librus-login-"
+
 // Login opens a visible browser window, waits for the user to log in, and
 // returns the cookies needed for the API. Headless Edge is blocked by the
 // school WAF, so the window must stay visible.
@@ -31,7 +34,8 @@ func Login(ctx context.Context) (*session.State, error) {
 		return nil, err
 	}
 
-	profile, err := os.MkdirTemp("", "librus-login-*")
+	_ = CleanupProfiles()
+	profile, err := os.MkdirTemp("", profilePrefix+"*")
 	if err != nil {
 		return nil, fmt.Errorf("nie można utworzyć profilu przeglądarki: %w", err)
 	}
@@ -82,7 +86,7 @@ func Login(ctx context.Context) (*session.State, error) {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-loginCtx.Done():
-			message := "Nie wykryto zalogowanej sesji w ciągu 5 minut. Spróbuj ponownie."
+			message := fmt.Sprintf("Nie wykryto zalogowanej sesji w ciągu %d minut. Spróbuj ponownie.", int(loginTimeout.Minutes()))
 			if lastErr != nil {
 				message += " Ostatni błąd: " + lastErr.Error()
 			}
@@ -101,7 +105,7 @@ func Login(ctx context.Context) (*session.State, error) {
 			return nil, fmt.Errorf("okno przeglądarki zostało zamknięte przed zalogowaniem: %w", err)
 		}
 
-		state := &session.State{Version: 1, UserAgent: userAgent, Cookies: cookies}
+		state := session.NewState(userAgent, cookies)
 		if _, err := librus.NewClient(state).Attendances(loginCtx); err == nil {
 			return state, nil
 		} else if errors.Is(err, librus.ErrUnauthorized) {
@@ -110,6 +114,21 @@ func Login(ctx context.Context) (*session.State, error) {
 			lastErr = err
 		}
 	}
+}
+
+// CleanupProfiles deletes profile directories left behind by a killed login.
+func CleanupProfiles() error {
+	matches, err := filepath.Glob(filepath.Join(os.TempDir(), profilePrefix+"*"))
+	if err != nil {
+		return fmt.Errorf("nie można wyszukać profilu przeglądarki: %w", err)
+	}
+	var errs []error
+	for _, match := range matches {
+		if err := os.RemoveAll(match); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func readCookies(ctx context.Context) ([]session.Cookie, error) {
@@ -125,14 +144,9 @@ func readCookies(ctx context.Context) ([]session.Cookie, error) {
 	cookies := make([]session.Cookie, 0, len(raw))
 	for _, cookie := range raw {
 		cookies = append(cookies, session.Cookie{
-			Name:     cookie.Name,
-			Value:    cookie.Value,
-			Domain:   cookie.Domain,
-			Path:     cookie.Path,
-			Expires:  cookie.Expires,
-			HTTPOnly: cookie.HTTPOnly,
-			Secure:   cookie.Secure,
-			SameSite: string(cookie.SameSite),
+			Name:   cookie.Name,
+			Value:  cookie.Value,
+			Domain: cookie.Domain,
 		})
 	}
 	return cookies, nil

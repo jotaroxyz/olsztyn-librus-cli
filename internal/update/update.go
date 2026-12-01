@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"librus/internal/appdata"
 )
 
 const (
@@ -37,11 +39,22 @@ type cache struct {
 
 // DefaultCachePath returns the per-user update cache, or "" when unknown.
 func DefaultCachePath() string {
-	dir, err := os.UserCacheDir()
-	if err != nil {
+	if appdata.BaseDir() == "" {
 		return ""
 	}
-	return filepath.Join(dir, "librus-cli", CacheFile)
+	return appdata.File(CacheFile)
+}
+
+// RemoveCache deletes the cached update check.
+func RemoveCache() error {
+	path := DefaultCachePath()
+	if path == "" {
+		return nil
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("nie można usunąć %s: %w", path, err)
+	}
+	return nil
 }
 
 // Notify writes a single line to w when a newer release than current exists.
@@ -151,8 +164,8 @@ func writeCache(path string, c cache) {
 	if err != nil {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), appdata.DirMode); err != nil {
 		return
 	}
-	_ = os.WriteFile(path, data, 0o600)
+	_ = os.WriteFile(path, data, appdata.FileMode)
 }

@@ -12,6 +12,7 @@ import (
 	"sort"
 	"syscall"
 
+	"librus/internal/browser"
 	"librus/internal/session"
 	"librus/internal/update"
 )
@@ -20,15 +21,12 @@ import (
 // current process exits. The uninstaller cannot delete a running librus.exe.
 func Run(ctx context.Context, store *session.Store) error {
 	var errs []error
-	if store != nil {
-		if err := store.Delete(); err != nil {
-			errs = append(errs, fmt.Errorf("nie można usunąć sesji: %w", err))
-		}
-		if store.Path != "" {
-			_ = os.Remove(filepath.Join(filepath.Dir(store.Path), update.CacheFile))
-		}
+	if err := removeData(store); err != nil {
+		errs = append(errs, err)
 	}
-	cleanupTemp()
+	if err := browser.CleanupProfiles(); err != nil {
+		errs = append(errs, fmt.Errorf("nie można usunąć profilu przeglądarki: %w", err))
+	}
 
 	if err := ctx.Err(); err != nil {
 		return errors.Join(append(errs, err)...)
@@ -44,6 +42,21 @@ func Run(ctx context.Context, store *session.Store) error {
 	}
 	if err := launch(uninstaller); err != nil {
 		errs = append(errs, fmt.Errorf("nie można uruchomić deinstalatora: %w", err))
+	}
+	return errors.Join(errs...)
+}
+
+// removeData deletes the files this program owns. The installer shares this
+// directory, so the directory itself is never removed.
+func removeData(store *session.Store) error {
+	var errs []error
+	if store != nil {
+		if err := store.Delete(); err != nil {
+			errs = append(errs, fmt.Errorf("nie można usunąć sesji: %w", err))
+		}
+	}
+	if err := update.RemoveCache(); err != nil {
+		errs = append(errs, fmt.Errorf("nie można usunąć danych aktualizacji: %w", err))
 	}
 	return errors.Join(errs...)
 }
@@ -89,11 +102,4 @@ func launch(uninstaller string) error {
 		return err
 	}
 	return nil
-}
-
-func cleanupTemp() {
-	matches, _ := filepath.Glob(filepath.Join(os.TempDir(), "librus-login-*"))
-	for _, path := range matches {
-		_ = os.RemoveAll(path)
-	}
 }
