@@ -56,6 +56,8 @@ jobs:
             Write-Host "Release $tag does not exist; it will be created."
             Add-Content -Path $env:GITHUB_OUTPUT -Value "release=true"
           }
+          # gh release view exits 1 when the release is absent; that is expected.
+          exit 0
 
       - name: Install Inno Setup
         if: steps.version.outputs.release == 'true'
