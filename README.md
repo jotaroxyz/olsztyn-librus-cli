@@ -85,7 +85,7 @@ Program sprawdza najwyżej raz na 15 minut, czy jest nowsza wersja, i wypisuje j
 Wymagania: Go 1.27+ i Inno Setup 6.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\build.ps1 -Version 1.2.1
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -Version 1.3.0
 ```
 
 Wynik:
