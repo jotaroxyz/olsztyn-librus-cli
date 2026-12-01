@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
 
-	"golang.org/x/net/html"
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
 )
@@ -32,28 +30,78 @@ type Row struct {
 	Unknown int
 }
 
-type Report struct {
-	Rows     []Row
-	Total    Row
-	Warnings []string
-	Dates    []string
-	RawCount int
-}
+// WarningKind identifies a problem found while collecting attendance.
+type WarningKind int
 
-var types = map[string]string{
-	"100": "present",
-	"2":   "late",
-	"3":   "excused",
-	"1":   "absent",
-	"4":   "exempt",
-}
-
-var (
-	tagRe     = regexp.MustCompile(`<[^>]*>`)
-	lessonRe  = regexp.MustCompile(`(?s)Lekcja:\s*(.*?)\s*Temat zajęć:`)
-	detailRe  = regexp.MustCompile(`przegladaj_nb/szczegoly/(\d+)`)
-	isoDateRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+const (
+	WarnNoNames WarningKind = iota
+	WarnNoTimetable
+	WarnDuplicateRecords
+	WarnConflictingRecords
+	WarnUnknownTypes
+	WarnUnresolvedNames
 )
+
+// Warning is a countable problem; the renderer turns it into a sentence.
+type Warning struct {
+	Kind  WarningKind
+	Count int
+}
+
+type Report struct {
+	Rows      []Row
+	Total     Row
+	Warnings  []Warning
+	FirstDate string
+	LastDate  string
+	RawCount  int
+}
+
+type entryKind int
+
+const (
+	kindUnknown entryKind = iota
+	kindPresent
+	kindLate
+	kindExcused
+	kindAbsent
+	kindExempt
+)
+
+// kindOf maps the Librus attendance type id to a counter.
+// 100 presence, 2 late, 3 excused (U), 1 absent (NU), 4 exempt (ZW).
+func kindOf(typeID string) entryKind {
+	switch typeID {
+	case "100":
+		return kindPresent
+	case "2":
+		return kindLate
+	case "3":
+		return kindExcused
+	case "1":
+		return kindAbsent
+	case "4":
+		return kindExempt
+	}
+	return kindUnknown
+}
+
+func (r *Row) add(kind entryKind) {
+	switch kind {
+	case kindPresent:
+		r.Present++
+	case kindLate:
+		r.Late++
+	case kindExcused:
+		r.Excused++
+	case kindAbsent:
+		r.Absent++
+	case kindExempt:
+		r.Exempt++
+	default:
+		r.Unknown++
+	}
+}
 
 // PercentTenths returns the attendance percentage in tenths of a percent,
 // rounded half up, and false when the row has no scoreable entries.
@@ -76,87 +124,106 @@ func Percent(row Row) string {
 
 func Collect(ctx context.Context, fetcher Fetcher, records []Attendance, delay time.Duration) (*Report, error) {
 	if records == nil {
-		return nil, fmt.Errorf("Brak listy Attendances. Zaloguj się ponownie.")
+		return nil, ErrNoAttendances
 	}
 
+	names, conflicts, warnings, err := resolveNames(ctx, fetcher, records, delay)
+	if err != nil {
+		return nil, err
+	}
+	rows, total, aggregateWarnings := aggregate(records, names, conflicts)
+	first, last := dateRange(records)
+	return &Report{
+		Rows:      rows,
+		Total:     total,
+		Warnings:  append(warnings, aggregateWarnings...),
+		FirstDate: first,
+		LastDate:  last,
+		RawCount:  len(records),
+	}, nil
+}
+
+// resolveNames names every lesson id, first from the user page, then week by
+// week from the timetable until no id is left unnamed.
+func resolveNames(ctx context.Context, fetcher Fetcher, records []Attendance, delay time.Duration) (map[string]string, map[string]bool, []Warning, error) {
 	names := map[string]string{}
 	conflicts := map[string]bool{}
-	warnings := []string{}
+	warnings := []Warning{}
 
-	add := func(id, name string) {
-		if id == "" || name == "" {
-			return
+	// add reports whether the id now has a name, so callers can drop it from pending.
+	add := func(id, name string) bool {
+		if id == "" {
+			return false
 		}
 		name = strings.TrimSpace(name)
 		if name == "" {
-			return
+			return false
 		}
-		if old, ok := names[id]; ok && old != name {
-			conflicts[id] = true
-		} else {
-			names[id] = name
+		if old, ok := names[id]; ok {
+			if old != name {
+				conflicts[id] = true
+			}
+			return true
 		}
+		names[id] = name
+		return true
 	}
 
 	byID := make(map[string]Attendance, len(records))
+	pending := map[string]bool{}
 	for _, record := range records {
 		byID[string(record.Id)] = record
+		pending[string(record.Lesson.Id)] = true
 	}
 
 	page, err := fetcher.UserPage(ctx)
 	if err != nil {
 		if errors.Is(err, ErrUnauthorized) {
-			return nil, err
+			return nil, nil, nil, err
 		}
-		warnings = append(warnings, "Nie udało się odczytać nazw z HTML.")
+		warnings = append(warnings, Warning{Kind: WarnNoNames})
 	} else {
-		addNamesFromHTML(page, byID, add)
+		addNamesFromHTML(page, byID, func(id, name string) {
+			if add(id, name) {
+				delete(pending, id)
+			}
+		})
 	}
 
-	for _, week := range weekStarts(records) {
-		resolved := true
-		for _, record := range records {
-			if _, ok := names[string(record.Lesson.Id)]; !ok {
-				resolved = false
+	if len(pending) > 0 {
+		for _, week := range weekStarts(records) {
+			timetable, err := fetcher.Timetables(ctx, week)
+			if err != nil {
+				if errors.Is(err, ErrUnauthorized) {
+					return nil, nil, nil, err
+				}
+				warnings = append(warnings, Warning{Kind: WarnNoTimetable})
 				break
 			}
-		}
-		if resolved {
-			break
-		}
-		timetable, err := fetcher.Timetables(ctx, week)
-		if err != nil {
-			if errors.Is(err, ErrUnauthorized) {
-				return nil, err
+			for _, entries := range timetable {
+				for _, entry := range entries {
+					if add(string(entry.Lesson.Id), entry.Subject.Name) {
+						delete(pending, string(entry.Lesson.Id))
+					}
+				}
 			}
-			warnings = append(warnings, "Nie udało się pobrać planu: "+week)
-			break
-		}
-		for _, entries := range timetable {
-			for _, entry := range entries {
-				add(string(entry.Lesson.Id), entry.Subject.Name)
+			if len(pending) == 0 {
+				break
 			}
-		}
-		if delay > 0 {
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(delay):
+			if delay > 0 {
+				select {
+				case <-ctx.Done():
+					return nil, nil, nil, ctx.Err()
+				case <-time.After(delay):
+				}
 			}
 		}
 	}
 
-	rows, total, aggregateWarnings := aggregate(records, names, conflicts)
-	return &Report{
-		Rows:     rows,
-		Total:    total,
-		Warnings: append(append([]string{}, warnings...), aggregateWarnings...),
-		Dates:    recordDates(records),
-		RawCount: len(records),
-	}, nil
+	return names, conflicts, warnings, nil
 }
 
-func aggregate(records []Attendance, names map[string]string, conflicts map[string]bool) ([]Row, Row, []string) {
+func aggregate(records []Attendance, names map[string]string, conflicts map[string]bool) ([]Row, Row, []Warning) {
 	unique := make(map[string]Attendance, len(records))
 	ambiguous := map[string]bool{}
 	for _, record := range records {
@@ -170,40 +237,42 @@ func aggregate(records []Attendance, names map[string]string, conflicts map[stri
 
 	rows := make(map[string]*Row)
 	total := Row{Name: "Ogółem"}
+	unresolved := false
+	unknownTypes := 0
 	for key, record := range unique {
 		id := string(record.Lesson.Id)
 		name, ok := names[id]
 		if !ok || conflicts[id] {
 			name = "Nieznany przedmiot (" + id + ")"
+			unresolved = true
 		}
 		row, ok := rows[name]
 		if !ok {
 			row = &Row{Name: name}
 			rows[name] = row
 		}
-		kind := types[string(record.Type.Id)]
-		if ambiguous[key] || kind == "" {
-			kind = "unknown"
+		kind := kindOf(string(record.Type.Id))
+		if ambiguous[key] {
+			kind = kindUnknown
+		} else if kind == kindUnknown {
+			unknownTypes++
 		}
-		increment(row, kind)
-		increment(&total, kind)
+		row.add(kind)
+		total.add(kind)
 	}
 
-	warnings := []string{}
-	if len(records) != len(unique) {
-		warnings = append(warnings, fmt.Sprintf("Pominięte powtórzenia: %d.", len(records)-len(unique)))
+	warnings := []Warning{}
+	if n := len(records) - len(unique) - len(ambiguous); n > 0 {
+		warnings = append(warnings, Warning{Kind: WarnDuplicateRecords, Count: n})
 	}
 	if len(ambiguous) > 0 {
-		warnings = append(warnings, fmt.Sprintf("Sprzeczne wpisy: %d. Wyłączono z procentu.", len(ambiguous)))
+		warnings = append(warnings, Warning{Kind: WarnConflictingRecords, Count: len(ambiguous)})
 	}
-	if total.Unknown > 0 {
-		warnings = append(warnings, "Nieznane lub sprzeczne typy wyłączono z procentu.")
+	if unknownTypes > 0 {
+		warnings = append(warnings, Warning{Kind: WarnUnknownTypes, Count: unknownTypes})
 	}
-	for name := range rows {
-		if strings.HasPrefix(name, "Nieznany przedmiot") {
-			warnings = append(warnings, "Nie wszystkie ID udało się przypisać do nazw. Są uwzględnione w sumie.")
-			break
-		}
+	if unresolved {
+		warnings = append(warnings, Warning{Kind: WarnUnresolvedNames})
 	}
 
 	list := make([]Row, 0, len(rows))
@@ -217,46 +286,33 @@ func aggregate(records []Attendance, names map[string]string, conflicts map[stri
 	return list, total, warnings
 }
 
-func increment(row *Row, kind string) {
-	switch kind {
-	case "present":
-		row.Present++
-	case "late":
-		row.Late++
-	case "excused":
-		row.Excused++
-	case "absent":
-		row.Absent++
-	case "exempt":
-		row.Exempt++
-	default:
-		row.Unknown++
-	}
-}
-
-func recordDates(records []Attendance) []string {
-	dates := make([]string, 0, len(records))
+// dateRange returns the earliest and latest parseable record date, or "" for none.
+// parseDate only accepts the ISO layout, so string order is date order.
+func dateRange(records []Attendance) (string, string) {
+	first, last := "", ""
 	for _, record := range records {
-		if record.Date != "" {
-			dates = append(dates, record.Date)
+		if _, ok := parseDate(record.Date); !ok {
+			continue
+		}
+		if first == "" || record.Date < first {
+			first = record.Date
+		}
+		if record.Date > last {
+			last = record.Date
 		}
 	}
-	sort.Strings(dates)
-	return dates
+	return first, last
 }
 
 func weekStarts(records []Attendance) []string {
 	set := map[string]bool{}
 	for _, record := range records {
-		if !isoDateRe.MatchString(record.Date) {
-			continue
-		}
-		day, err := time.Parse("2006-01-02", record.Date)
-		if err != nil {
+		day, ok := parseDate(record.Date)
+		if !ok {
 			continue
 		}
 		offset := (int(day.Weekday()) + 6) % 7
-		set[day.AddDate(0, 0, -offset).Format("2006-01-02")] = true
+		set[day.AddDate(0, 0, -offset).Format(dateLayout)] = true
 	}
 	weeks := make([]string, 0, len(set))
 	for week := range set {
@@ -264,56 +320,4 @@ func weekStarts(records []Attendance) []string {
 	}
 	sort.Sort(sort.Reverse(sort.StringSlice(weeks)))
 	return weeks
-}
-
-func addNamesFromHTML(page string, byID map[string]Attendance, add func(string, string)) {
-	tokenizer := html.NewTokenizer(strings.NewReader(page))
-	for {
-		switch tokenizer.Next() {
-		case html.ErrorToken:
-			return
-		case html.StartTagToken:
-		default:
-			continue
-		}
-		token := tokenizer.Token()
-		if token.Data != "a" {
-			continue
-		}
-		attrs := make(map[string]string, len(token.Attr))
-		for _, attr := range token.Attr {
-			attrs[attr.Key] = attr.Val
-		}
-		if !hasClass(attrs["class"], "ocena") {
-			continue
-		}
-		title, hasTitle := attrs["title"]
-		onclick, hasOnclick := attrs["onclick"]
-		if !hasTitle || !hasOnclick {
-			continue
-		}
-		match := detailRe.FindStringSubmatch(onclick)
-		if match == nil {
-			continue
-		}
-		entry, ok := byID[match[1]]
-		if !ok {
-			continue
-		}
-		title = strings.ReplaceAll(title, "\u00a0", " ")
-		name := lessonRe.FindStringSubmatch(tagRe.ReplaceAllString(title, ""))
-		if name == nil {
-			continue
-		}
-		add(string(entry.Lesson.Id), name[1])
-	}
-}
-
-func hasClass(classes, want string) bool {
-	for _, class := range strings.Fields(classes) {
-		if class == want {
-			return true
-		}
-	}
-	return false
 }

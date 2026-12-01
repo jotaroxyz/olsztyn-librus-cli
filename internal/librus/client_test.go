@@ -31,10 +31,10 @@ func TestCookieHeaderAndAttendances(t *testing.T) {
 	defer closeServer()
 
 	client.Cookies = []session.Cookie{
-		{Name: "a", Value: "1", Domain: "127.0.0.1", Path: "/"},
-		{Name: "evil", Value: "x", Domain: "evil.example", Path: "/"},
-		{Name: "nodomain", Value: "x", Path: "/"},
-		{Name: "parent", Value: "x", Domain: ".edukacja.olsztyn.eu", Path: "/"},
+		{Name: "a", Value: "1", Domain: "127.0.0.1"},
+		{Name: "evil", Value: "x", Domain: "evil.example"},
+		{Name: "nodomain", Value: "x"},
+		{Name: "parent", Value: "x", Domain: ".edukacja.olsztyn.eu"},
 	}
 
 	records, err := client.Attendances(context.Background())

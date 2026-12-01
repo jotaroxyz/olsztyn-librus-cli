@@ -63,19 +63,29 @@ func ParseMonth(s string) (time.Month, error) {
 	return 0, fmt.Errorf("nieznany miesiąc %q, np. listopad, nov lub 11", s)
 }
 
-// FilterMonth keeps records from the given month, in any year.
-func FilterMonth(records []Attendance, month time.Month) []Attendance {
+const dateLayout = "2006-01-02"
+
+func parseDate(s string) (time.Time, bool) {
+	day, err := time.Parse(dateLayout, s)
+	return day, err == nil
+}
+
+// filterBy keeps records whose date parses and satisfies keep. Unparseable dates are dropped.
+func filterBy(records []Attendance, keep func(time.Month) bool) []Attendance {
 	out := make([]Attendance, 0, len(records))
 	for _, record := range records {
-		day, err := time.Parse("2006-01-02", record.Date)
-		if err != nil {
+		day, ok := parseDate(record.Date)
+		if !ok || !keep(day.Month()) {
 			continue
 		}
-		if day.Month() == month {
-			out = append(out, record)
-		}
+		out = append(out, record)
 	}
 	return out
+}
+
+// FilterMonth keeps records from the given month, in any year.
+func FilterMonth(records []Attendance, month time.Month) []Attendance {
+	return filterBy(records, func(m time.Month) bool { return m == month })
 }
 
 var monthNamesPL = [...]string{

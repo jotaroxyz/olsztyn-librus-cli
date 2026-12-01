@@ -96,18 +96,13 @@ func TestCollectMapsNamesAndWarns(t *testing.T) {
 	if len(fetcher.calls) != 1 || fetcher.calls[0] != "2024-03-04" {
 		t.Errorf("timetable calls = %v, want [2024-03-04]", fetcher.calls)
 	}
-	want := []string{
-		"Pominięte powtórzenia: 2.",
-		"Sprzeczne wpisy: 1. Wyłączono z procentu.",
-		"Nieznane lub sprzeczne typy wyłączono z procentu.",
+	want := []Warning{
+		{Kind: WarnDuplicateRecords, Count: 1},
+		{Kind: WarnConflictingRecords, Count: 1},
 	}
-	if len(report.Warnings) != len(want) {
-		t.Fatalf("warnings = %v, want %v", report.Warnings, want)
-	}
-	for i, warning := range want {
-		if report.Warnings[i] != warning {
-			t.Errorf("warning %d = %q, want %q", i, report.Warnings[i], warning)
-		}
+	assertWarnings(t, report.Warnings, want)
+	if report.FirstDate != "2024-03-04" || report.LastDate != "2024-03-06" {
+		t.Errorf("date range = %s – %s", report.FirstDate, report.LastDate)
 	}
 	// Polish collation order.
 	names := []string{report.Rows[0].Name, report.Rows[1].Name, report.Rows[2].Name}
@@ -131,8 +126,24 @@ func TestCollectUnknownLessonID(t *testing.T) {
 	if report.Rows[0].Exempt != 1 || report.Total.Exempt != 1 {
 		t.Errorf("exempt row=%d total=%d, want 1/1", report.Rows[0].Exempt, report.Total.Exempt)
 	}
-	if !contains(report.Warnings, "Nie wszystkie ID udało się przypisać do nazw. Są uwzględnione w sumie.") {
-		t.Errorf("warnings = %v", report.Warnings)
+	if !hasWarning(report.Warnings, WarnUnresolvedNames) {
+		t.Errorf("warnings = %v, want WarnUnresolvedNames", report.Warnings)
+	}
+}
+
+func TestCollectReportsSingleConflictOnce(t *testing.T) {
+	page := `<a class="ocena" title="Lekcja: Biologia Temat zajęć: Komórki" onclick="przegladaj_nb/szczegoly/1">x</a>`
+	records := []Attendance{
+		record("1", "2024-03-04", "1", "100", "10"),
+		record("9", "2024-03-04", "1", "1", "10"),
+	}
+	report, err := Collect(context.Background(), &fakeFetcher{page: page}, records, 0)
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	assertWarnings(t, report.Warnings, []Warning{{Kind: WarnConflictingRecords, Count: 1}})
+	if report.Total.Unknown != 1 {
+		t.Errorf("total unknown = %d, want 1", report.Total.Unknown)
 	}
 }
 
@@ -152,8 +163,8 @@ func TestCollectSkipsTimetableWhenHTMLResolvesAll(t *testing.T) {
 
 func TestCollectRecordsValidation(t *testing.T) {
 	ctx := context.Background()
-	if _, err := Collect(ctx, &fakeFetcher{}, nil, 0); err == nil || !strings.Contains(err.Error(), "Brak listy Attendances") {
-		t.Fatalf("nil records error = %v", err)
+	if _, err := Collect(ctx, &fakeFetcher{}, nil, 0); !errors.Is(err, ErrNoAttendances) {
+		t.Fatalf("nil records error = %v, want ErrNoAttendances", err)
 	}
 	report, err := Collect(ctx, &fakeFetcher{}, []Attendance{}, 0)
 	if err != nil {
@@ -183,9 +194,21 @@ func TestPercent(t *testing.T) {
 	}
 }
 
-func contains(list []string, want string) bool {
-	for _, item := range list {
-		if item == want {
+func assertWarnings(t *testing.T, got, want []Warning) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("warnings = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("warning %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func hasWarning(list []Warning, kind WarningKind) bool {
+	for _, warning := range list {
+		if warning.Kind == kind {
 			return true
 		}
 	}
@@ -203,5 +226,58 @@ func TestCollectAbortsOnAuthError(t *testing.T) {
 	_, err = Collect(context.Background(), &fakeFetcher{weekErr: &AuthError{Code: "x"}}, records, 0)
 	if !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("Timetables auth error: got %v", err)
+	}
+}
+
+func TestCollectStopsTimetableOnceAllResolved(t *testing.T) {
+	records := []Attendance{
+		record("1", "2024-03-05", "1", "100", "10"),
+		record("2", "2024-02-27", "2", "100", "20"),
+	}
+	week := `{"Monday":[
+		{"Lesson":{"Id":10},"Subject":{"Name":"Biologia"}},
+		{"Lesson":{"Id":20},"Subject":{"Name":"Fizyka"}}
+	]}`
+	fetcher := &fakeFetcher{
+		timetables: map[string]Timetable{
+			"2024-03-04": timetableJSON(t, week),
+			"2024-02-26": timetableJSON(t, week),
+		},
+	}
+
+	report, err := Collect(context.Background(), fetcher, records, 0)
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if len(fetcher.calls) != 1 || fetcher.calls[0] != "2024-03-04" {
+		t.Errorf("timetable calls = %v, want only the newest week", fetcher.calls)
+	}
+	if hasWarning(report.Warnings, WarnUnresolvedNames) {
+		t.Errorf("warnings = %+v, want every name resolved", report.Warnings)
+	}
+}
+
+func TestCollectDateRangeIgnoresUnparseable(t *testing.T) {
+	ctx := context.Background()
+	records := []Attendance{
+		record("1", "2024-03-06", "1", "100", "10"),
+		record("2", "not-a-date", "2", "100", "10"),
+		record("3", "", "3", "100", "10"),
+		record("4", "2024-03-04", "4", "100", "10"),
+	}
+	report, err := Collect(ctx, &fakeFetcher{page: testHTML}, records, 0)
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if report.FirstDate != "2024-03-04" || report.LastDate != "2024-03-06" {
+		t.Errorf("date range = %q – %q, want 2024-03-04 – 2024-03-06", report.FirstDate, report.LastDate)
+	}
+
+	report, err = Collect(ctx, &fakeFetcher{page: testHTML}, []Attendance{record("1", "not-a-date", "1", "100", "10")}, 0)
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if report.FirstDate != "" || report.LastDate != "" {
+		t.Errorf("date range = %q – %q, want empty", report.FirstDate, report.LastDate)
 	}
 }

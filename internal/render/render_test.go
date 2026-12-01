@@ -15,17 +15,23 @@ func testReport() *librus.Report {
 			{Name: "Biologia", Present: 10, Late: 2, Excused: 1},
 			{Name: "Żółć", Present: 5, Excused: 2, Absent: 3, Exempt: 1},
 		},
-		Total:    librus.Row{Name: "Ogółem", Present: 15, Late: 2, Excused: 3, Absent: 3, Exempt: 1},
-		Warnings: []string{"Testowe ostrzeżenie."},
-		Dates:    []string{"2024-03-04", "2024-03-06"},
-		RawCount: 17,
+		Total:     librus.Row{Name: "Ogółem", Present: 15, Late: 2, Excused: 3, Absent: 3, Exempt: 1},
+		Warnings:  []librus.Warning{{Kind: librus.WarnDuplicateRecords, Count: 2}},
+		FirstDate: "2024-03-04",
+		LastDate:  "2024-03-06",
+		RawCount:  17,
 	}
 }
 
 func renderString(t *testing.T, report *librus.Report, color bool) string {
 	t.Helper()
+	return renderTitled(t, report, "", color)
+}
+
+func renderTitled(t *testing.T, report *librus.Report, title string, color bool) string {
+	t.Helper()
 	var buf bytes.Buffer
-	if err := Render(&buf, report, color); err != nil {
+	if err := Render(&buf, report, title, color); err != nil {
 		t.Fatalf("Render: %v", err)
 	}
 	return buf.String()
@@ -35,12 +41,12 @@ func TestRenderPlain(t *testing.T) {
 	text := renderString(t, testReport(), false)
 	for _, want := range []string{
 		"Frekwencja ogólna: 73,9%",
-		"15 obecności · 2 spóźnień · 6 nieobecności · 1 zwolnień",
+		"15 obecności · 2 spóźnienia · 3 nieobecności U · 3 nieobecności NU · 1 zwolnienie",
 		"2024-03-04 – 2024-03-06 · 17 wpisów",
 		"Przedmiot", "Ob.", "SP", "U", "NU", "ZW", "%",
 		"Biologia", "92,3%", "Żółć", "50,0%",
 		"Ogółem",
-		"Testowe ostrzeżenie.",
+		"Pominięte powtórzenia: 2.",
 		"Wynik na podstawie wpisów API, nie oficjalnych statystyk szkoły. Brak wpisu nie jest liczony jako obecność.",
 	} {
 		if !strings.Contains(text, want) {
@@ -60,11 +66,90 @@ func TestRenderColor(t *testing.T) {
 }
 
 func TestRenderEmpty(t *testing.T) {
-	text := renderString(t, &librus.Report{}, false)
-	for _, want := range []string{"Brak wpisów", "Frekwencja ogólna: —", "Ogółem"} {
+	// Collect sets the total name, so an empty report still has that label.
+	text := renderString(t, &librus.Report{Total: librus.Row{Name: "Ogółem"}}, false)
+	for _, want := range []string{
+		"Brak wpisów",
+		"Frekwencja ogólna: —",
+		"0 obecności · 0 spóźnień · 0 nieobecności U · 0 nieobecności NU · 0 zwolnień",
+		"Ogółem",
+	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q in output:\n%s", want, text)
 		}
+	}
+}
+
+func TestRenderTitle(t *testing.T) {
+	text := renderTitled(t, testReport(), "listopad", false)
+	if !strings.HasPrefix(text, "Frekwencja — listopad\n\n") {
+		t.Errorf("title not first lines:\n%s", text)
+	}
+	if strings.Contains(renderString(t, testReport(), false), "Frekwencja —") {
+		t.Error("empty title still rendered a header")
+	}
+}
+
+func TestRenderWarnings(t *testing.T) {
+	report := testReport()
+	report.Warnings = []librus.Warning{
+		{Kind: librus.WarnNoNames},
+		{Kind: librus.WarnNoTimetable},
+		{Kind: librus.WarnConflictingRecords, Count: 3},
+		{Kind: librus.WarnUnknownTypes, Count: 4},
+		{Kind: librus.WarnUnresolvedNames},
+	}
+	text := renderString(t, report, false)
+	for _, want := range []string{
+		"Nie udało się odczytać nazw przedmiotów z HTML.",
+		"Nie udało się pobrać planu lekcji.",
+		"Sprzeczne wpisy: 3. Wyłączono z procentu.",
+		"Nieznane lub sprzeczne typy: 4. Wyłączono z procentu.",
+		"Nie wszystkie przedmioty udało się przypisać do nazw. Są uwzględnione w sumie.",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in output:\n%s", want, text)
+		}
+	}
+}
+
+func TestPlural(t *testing.T) {
+	cases := []struct {
+		n    int
+		want string
+	}{
+		{0, "spóźnień"},
+		{1, "spóźnienie"},
+		{2, "spóźnienia"},
+		{4, "spóźnienia"},
+		{5, "spóźnień"},
+		{11, "spóźnień"},
+		{12, "spóźnień"},
+		{14, "spóźnień"},
+		{21, "spóźnień"},
+		{22, "spóźnienia"},
+		{112, "spóźnień"},
+		{122, "spóźnienia"},
+	}
+	for _, tc := range cases {
+		if got := plural(tc.n, "spóźnienie", "spóźnienia", "spóźnień"); got != tc.want {
+			t.Errorf("plural(%d) = %q, want %q", tc.n, got, tc.want)
+		}
+	}
+}
+
+func TestColumnsDriveTable(t *testing.T) {
+	text := renderString(t, testReport(), false)
+	header := ""
+	for _, l := range strings.Split(text, "\n") {
+		if strings.HasPrefix(l, "Przedmiot") {
+			header = l
+			break
+		}
+	}
+	want := "Przedmiot  Ob.  SP  U  NU  ZW      %"
+	if header != want {
+		t.Errorf("header = %q, want %q", header, want)
 	}
 }
 

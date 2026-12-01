@@ -19,54 +19,69 @@ const (
 
 const footer = "Wynik na podstawie wpisów API, nie oficjalnych statystyk szkoły. Brak wpisu nie jest liczony jako obecność."
 
-var headers = [7]string{"Przedmiot", "Ob.", "SP", "U", "NU", "ZW", "%"}
+type column struct {
+	header string
+	cell   func(librus.Row) string
+	shade  bool
+}
 
-func Render(w io.Writer, report *librus.Report, color bool) error {
+var columns = []column{
+	{header: "Przedmiot", cell: func(row librus.Row) string { return row.Name }},
+	{header: "Ob.", cell: func(row librus.Row) string { return fmt.Sprint(row.Present) }},
+	{header: "SP", cell: func(row librus.Row) string { return fmt.Sprint(row.Late) }},
+	{header: "U", cell: func(row librus.Row) string { return fmt.Sprint(row.Excused) }},
+	{header: "NU", cell: func(row librus.Row) string { return fmt.Sprint(row.Absent) }},
+	{header: "ZW", cell: func(row librus.Row) string { return fmt.Sprint(row.Exempt) }},
+	{header: "%", cell: librus.Percent, shade: true},
+}
+
+func Render(w io.Writer, report *librus.Report, title string, color bool) error {
 	total := report.Total
-	totalPercent := librus.Percent(total)
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "Frekwencja ogólna: %s\n", paint(totalPercent, PercentColor(total), color))
-	fmt.Fprintf(&b, "%d obecności · %d spóźnień · %d nieobecności · %d zwolnień\n",
-		total.Present, total.Late, total.Excused+total.Absent, total.Exempt)
-	if len(report.Dates) > 0 {
-		fmt.Fprintf(&b, "%s – %s · %d wpisów API\n", report.Dates[0], report.Dates[len(report.Dates)-1], report.RawCount)
+	if title != "" {
+		fmt.Fprintf(&b, "Frekwencja — %s\n\n", title)
+	}
+	fmt.Fprintf(&b, "Frekwencja ogólna: %s\n", paint(librus.Percent(total), shadeFor(total), color))
+	fmt.Fprintf(&b, "%s · %s · %s · %s · %s\n",
+		count(total.Present, "obecność", "obecności", "obecności"),
+		count(total.Late, "spóźnienie", "spóźnienia", "spóźnień"),
+		count(total.Excused, "nieobecność U", "nieobecności U", "nieobecności U"),
+		count(total.Absent, "nieobecność NU", "nieobecności NU", "nieobecności NU"),
+		count(total.Exempt, "zwolnienie", "zwolnienia", "zwolnień"))
+	if report.FirstDate != "" {
+		fmt.Fprintf(&b, "%s – %s · %s\n", report.FirstDate, report.LastDate,
+			count(report.RawCount, "wpis", "wpisy", "wpisów"))
 	} else {
 		b.WriteString("Brak wpisów\n")
 	}
 	b.WriteString("\n")
 
-	body := make([]line, 0, len(report.Rows))
-	for _, row := range report.Rows {
-		body = append(body, rowLine(row))
-	}
-	totalLine := line{
-		cells:  cells(total.Name, total),
-		shade:  PercentColor(total),
-		bolded: true,
-	}
-	if totalLine.cells[0] == "" {
-		totalLine.cells[0] = "Ogółem"
+	header := make([]string, len(columns))
+	widths := make([]int, len(columns))
+	for i, column := range columns {
+		header[i] = column.header
+		widths[i] = utf8.RuneCountInString(column.header)
 	}
 
-	widths := make([]int, len(headers))
-	for i, header := range headers {
-		widths[i] = utf8.RuneCountInString(header)
-	}
-	for _, l := range body {
+	body := make([]line, 0, len(report.Rows))
+	for _, row := range report.Rows {
+		l := line{cells: cells(row), shade: shadeFor(row)}
+		body = append(body, l)
 		for i, cell := range l.cells {
 			if n := utf8.RuneCountInString(cell); n > widths[i] {
 				widths[i] = n
 			}
 		}
 	}
+	totalLine := line{cells: cells(total), shade: shadeFor(total), bolded: true}
 	for i, cell := range totalLine.cells {
 		if n := utf8.RuneCountInString(cell); n > widths[i] {
 			widths[i] = n
 		}
 	}
 
-	b.WriteString(formatLine(line{cells: headers[:]}, widths, color))
+	b.WriteString(formatLine(line{cells: header}, widths, color))
 	b.WriteString("\n")
 	rule := strings.Repeat("─", ruleWidth(widths))
 	b.WriteString(rule)
@@ -80,9 +95,15 @@ func Render(w io.Writer, report *librus.Report, color bool) error {
 	b.WriteString(formatLine(totalLine, widths, color))
 	b.WriteString("\n")
 
-	if len(report.Warnings) > 0 {
+	warnings := make([]string, 0, len(report.Warnings))
+	for _, warning := range report.Warnings {
+		if text := warningText(warning); text != "" {
+			warnings = append(warnings, text)
+		}
+	}
+	if len(warnings) > 0 {
 		b.WriteString("\n")
-		for _, warning := range report.Warnings {
+		for _, warning := range warnings {
 			b.WriteString(paint(warning, yellow, color))
 			b.WriteString("\n")
 		}
@@ -95,8 +116,48 @@ func Render(w io.Writer, report *librus.Report, color bool) error {
 	return err
 }
 
-// PercentColor picks the shade for a percent cell, or "" when unscored.
-func PercentColor(row librus.Row) string {
+// plural picks the Polish form of a noun for n: one, few (2-4), many.
+func plural(n int, one, few, many string) string {
+	if n < 0 {
+		n = -n
+	}
+	switch {
+	case n == 1:
+		return one
+	case n%100 >= 12 && n%100 <= 14:
+		return many
+	case n%10 >= 2 && n%10 <= 4:
+		return few
+	}
+	return many
+}
+
+// count formats n with the matching noun form.
+func count(n int, one, few, many string) string {
+	return fmt.Sprintf("%d %s", n, plural(n, one, few, many))
+}
+
+// warningText renders a warning in Polish.
+func warningText(w librus.Warning) string {
+	switch w.Kind {
+	case librus.WarnNoNames:
+		return "Nie udało się odczytać nazw przedmiotów z HTML."
+	case librus.WarnNoTimetable:
+		return "Nie udało się pobrać planu lekcji."
+	case librus.WarnDuplicateRecords:
+		return fmt.Sprintf("Pominięte powtórzenia: %d.", w.Count)
+	case librus.WarnConflictingRecords:
+		return fmt.Sprintf("Sprzeczne wpisy: %d. Wyłączono z procentu.", w.Count)
+	case librus.WarnUnknownTypes:
+		return fmt.Sprintf("Nieznane lub sprzeczne typy: %d. Wyłączono z procentu.", w.Count)
+	case librus.WarnUnresolvedNames:
+		return "Nie wszystkie przedmioty udało się przypisać do nazw. Są uwzględnione w sumie."
+	}
+	return ""
+}
+
+// shadeFor picks the shade for a percent cell, or "" when unscored.
+func shadeFor(row librus.Row) string {
 	tenths, ok := librus.PercentTenths(row)
 	if !ok {
 		return ""
@@ -117,20 +178,12 @@ type line struct {
 	bolded bool
 }
 
-func rowLine(row librus.Row) line {
-	return line{cells: cells(row.Name, row), shade: PercentColor(row)}
-}
-
-func cells(name string, row librus.Row) []string {
-	return []string{
-		name,
-		fmt.Sprint(row.Present),
-		fmt.Sprint(row.Late),
-		fmt.Sprint(row.Excused),
-		fmt.Sprint(row.Absent),
-		fmt.Sprint(row.Exempt),
-		librus.Percent(row),
+func cells(row librus.Row) []string {
+	out := make([]string, len(columns))
+	for i, column := range columns {
+		out[i] = column.cell(row)
 	}
+	return out
 }
 
 func ruleWidth(widths []int) int {
@@ -144,13 +197,14 @@ func ruleWidth(widths []int) int {
 func formatLine(l line, widths []int, color bool) string {
 	parts := make([]string, len(l.cells))
 	for i, cell := range l.cells {
-		switch {
-		case i == 0:
-			parts[i] = padRight(cell, widths[i])
-		case i == len(l.cells)-1:
-			parts[i] = paint(padLeft(cell, widths[i]), l.shade, color)
-		default:
-			parts[i] = padLeft(cell, widths[i])
+		shade := ""
+		if columns[i].shade {
+			shade = l.shade
+		}
+		if i == 0 {
+			parts[i] = paint(padRight(cell, widths[i]), shade, color)
+		} else {
+			parts[i] = paint(padLeft(cell, widths[i]), shade, color)
 		}
 	}
 	code := ""

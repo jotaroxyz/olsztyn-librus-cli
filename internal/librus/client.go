@@ -23,9 +23,15 @@ const (
 	attendancesPath = "/gateway/api/2.0/Attendances?showPresences=true"
 	userPagePath    = "/przegladaj_nb/uczen"
 	timetablesPath  = "/gateway/api/2.0/Timetables?weekStart="
+
+	httpTimeout     = 30 * time.Second
+	maxResponseSize = 10 << 20
 )
 
 var ErrUnauthorized = errors.New("sesja wygasła")
+
+// ErrNoAttendances means the server returned no attendance list.
+var ErrNoAttendances = errors.New("brak listy frekwencji")
 
 type AuthError struct {
 	Code string
@@ -134,7 +140,7 @@ type Client struct {
 func NewClient(state *session.State) *Client {
 	c := &Client{
 		BaseURL: BaseURL,
-		HTTP:    &http.Client{Timeout: 30 * time.Second},
+		HTTP:    &http.Client{Timeout: httpTimeout},
 	}
 	if state != nil {
 		c.UserAgent = state.UserAgent
@@ -156,7 +162,7 @@ func (c *Client) Attendances(ctx context.Context) ([]Attendance, error) {
 		return nil, fmt.Errorf("nieprawidłowa odpowiedź Attendances: %w", err)
 	}
 	if res.Attendances == nil {
-		return nil, errors.New("Brak listy Attendances. Zaloguj się ponownie.")
+		return nil, ErrNoAttendances
 	}
 	return res.Attendances, nil
 }
@@ -198,7 +204,7 @@ func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
 	}
 	client := c.HTTP
 	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
+		client = &http.Client{Timeout: httpTimeout}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+path, nil)
 	if err != nil {
@@ -220,7 +226,7 @@ func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
 	if err != nil {
 		return nil, err
 	}

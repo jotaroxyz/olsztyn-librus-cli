@@ -19,17 +19,7 @@ func ParseSemester(s string) (int, error) {
 // FilterSemester keeps records from the given semester: 1 is September–January,
 // 2 is February–June. July, August and invalid dates match neither.
 func FilterSemester(records []Attendance, semester int) []Attendance {
-	out := make([]Attendance, 0, len(records))
-	for _, record := range records {
-		day, err := time.Parse("2006-01-02", record.Date)
-		if err != nil {
-			continue
-		}
-		if inSemester(semester, day.Month()) {
-			out = append(out, record)
-		}
-	}
-	return out
+	return filterBy(records, func(m time.Month) bool { return inSemester(semester, m) })
 }
 
 func inSemester(semester int, m time.Month) bool {
