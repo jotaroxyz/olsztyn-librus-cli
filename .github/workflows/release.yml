@@ -6,6 +6,7 @@ name: Release
 on:
   push:
     branches: [main]
+    paths: ['internal/version/version.go']
   workflow_dispatch:
 
 permissions:
@@ -79,7 +80,7 @@ jobs:
       - name: Build and test
         if: steps.version.outputs.release == 'true'
         shell: pwsh
-        run: pwsh -NoProfile -ExecutionPolicy Bypass -File ./build.ps1 -Version "${{ steps.version.outputs.version }}"
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File ./build.ps1
 
       - name: Create GitHub release
         if: steps.version.outputs.release == 'true'

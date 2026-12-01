@@ -1,0 +1,2 @@
+# Go sources stay LF so `gofmt -l` is a reliable CI gate on Windows.
+*.go text eol=lf

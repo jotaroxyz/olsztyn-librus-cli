@@ -1,0 +1,55 @@
+name: Test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check formatting
+        shell: pwsh
+        run: |
+          $unformatted = gofmt -l .
+          if ($LASTEXITCODE -ne 0) {
+            throw "gofmt nie powiódł się."
+          }
+          if ($unformatted) {
+            Write-Host $unformatted
+            throw "Uruchom gofmt na wymienionych plikach."
+          }
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test ./...
+
+      - name: Non-Windows build fails with a clear message
+        shell: pwsh
+        run: |
+          # Native stderr becomes a terminating error under ErrorActionPreference=Stop.
+          $ErrorActionPreference = 'Continue'
+          $env:GOOS = 'linux'
+          $out = (go build ./... 2>&1 | Out-String)
+          if ($LASTEXITCODE -eq 0) {
+            throw "GOOS=linux go build unexpectedly succeeded."
+          }
+          if ($out -match 'undefined:') {
+            throw "GOOS=linux go build reports undefined symbols instead of build constraints:`n$out"
+          }
+          if ($out -notmatch 'build constraints exclude all Go files') {
+            throw "GOOS=linux go build did not report build constraints:`n$out"
+          }
