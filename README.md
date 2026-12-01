@@ -82,6 +82,12 @@ Testy:
 go test ./...
 ```
 
+## Wydania
+
+Wersja aplikacji jest w `internal/version/version.go`. Po podniesieniu wersji i pushu na `main` workflow `.github/workflows/release.yml` sprawdza, czy istnieje release `v<wersja>`. Jeśli nie, buduje `dist/librus-setup.exe`, tworzy tag i publikuje release z automatycznie wygenerowanymi notatkami. Jeśli release już istnieje, workflow nic nie robi. Pierwszy push po dodaniu workflow opublikuje bieżącą wersję, jeśli nie ma dla niej release.
+
+Workflow można też uruchomić ręcznie (`workflow_dispatch`) z gałęzi `main`. Wersja z `internal/version/version.go` jest przekazywana do `build.ps1` i instalatora, więc to ona jest źródłem prawdy.
+
 ## Problemy
 
 - `nie znaleziono Microsoft Edge` — zainstaluj Edge.

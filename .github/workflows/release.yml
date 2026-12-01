@@ -1,0 +1,85 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Determine version and release state
+        id: version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $content = Get-Content -Raw internal/version/version.go
+          if ($content -notmatch 'Version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"') {
+            throw "Nie znaleziono wersji w internal/version/version.go"
+          }
+          $version = $Matches[1]
+          $tag = "v$version"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$version"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "tag=$tag"
+
+          git fetch --tags --force 2>$null
+          $tagExists = [bool](git tag -l $tag)
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "tag_exists=$($tagExists.ToString().ToLower())"
+
+          gh release view $tag --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $tag already exists; skipping."
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "release=false"
+          } else {
+            Write-Host "Release $tag does not exist; it will be created."
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "release=true"
+          }
+
+      - name: Install Inno Setup
+        if: steps.version.outputs.release == 'true'
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Build and test
+        if: steps.version.outputs.release == 'true'
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File ./build.ps1 -Version "${{ steps.version.outputs.version }}"
+
+      - name: Create GitHub release
+        if: steps.version.outputs.release == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $arguments = @(
+            "release", "create", "${{ steps.version.outputs.tag }}",
+            "dist/librus-setup.exe",
+            "--title", "librus ${{ steps.version.outputs.version }}",
+            "--generate-notes"
+          )
+          if ("${{ steps.version.outputs.tag_exists }}" -ne "true") {
+            $arguments += @("--target", "${{ github.sha }}")
+          }
+          gh @arguments
