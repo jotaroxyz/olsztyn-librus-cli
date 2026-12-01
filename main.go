@@ -10,6 +10,7 @@ import (
 	"librus/internal/librus"
 	"librus/internal/render"
 	"librus/internal/session"
+	"librus/internal/uninstall"
 )
 
 func main() {
@@ -21,6 +22,7 @@ func main() {
 		Store:     session.DefaultStore(),
 		Login:     browser.Login,
 		NewClient: librus.NewClient,
+		Uninstall: uninstall.Run,
 	}
 	os.Exit(cli.Run(ctx, os.Args[1:], deps))
 }

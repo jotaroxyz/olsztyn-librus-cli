@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"librus/internal/librus"
@@ -21,6 +23,8 @@ type Deps struct {
 	Store     *session.Store
 	Login     func(context.Context) (*session.State, error)
 	NewClient func(*session.State) *librus.Client
+	Uninstall func(context.Context, *session.Store) error
+	Stdin     io.Reader
 	Stdout    io.Writer
 	Stderr    io.Writer
 }
@@ -70,6 +74,12 @@ func Run(ctx context.Context, args []string, deps Deps) int {
 			return 0
 		}
 		return runFrekwencja(ctx, deps, rest, out, errOut)
+	case "uninstall":
+		if hasHelp(rest) {
+			uninstallUsage(out)
+			return 0
+		}
+		return runUninstall(ctx, deps, rest, out, errOut)
 	default:
 		fmt.Fprintf(errOut, "Błąd: nieznane polecenie %q.\n\n", command)
 		usage(errOut)
@@ -200,6 +210,53 @@ func runFrekwencja(ctx context.Context, deps Deps, args []string, out, errOut io
 	return 0
 }
 
+func runUninstall(ctx context.Context, deps Deps, args []string, out, errOut io.Writer) int {
+	flags := flag.NewFlagSet("uninstall", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	yes := flags.Bool("yes", false, "")
+	flags.BoolVar(yes, "y", false, "")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			uninstallUsage(out)
+			return 0
+		}
+		return fail(errOut, "nieprawidłowe opcje: "+err.Error(), uninstallUsage)
+	}
+	if flags.NArg() > 0 {
+		return fail(errOut, "nieoczekiwany argument: "+flags.Arg(0), uninstallUsage)
+	}
+
+	if !*yes {
+		fmt.Fprint(out, "To usunie program librus i wszystkie jego dane (sesję). Kontynuować? [t/N] ")
+		input := deps.Stdin
+		if input == nil {
+			input = os.Stdin
+		}
+		answer, _ := bufio.NewReader(input).ReadString('\n')
+		switch strings.ToLower(strings.TrimSpace(answer)) {
+		case "t", "tak", "y", "yes":
+		default:
+			fmt.Fprintln(out, "Anulowano.")
+			return 0
+		}
+	}
+
+	if deps.Uninstall == nil {
+		fmt.Fprintln(errOut, "Błąd: aplikacja nie ma skonfigurowanego deinstalatora.")
+		return 1
+	}
+	fmt.Fprintln(errOut, "Usuwanie programu i danych...")
+	if err := deps.Uninstall(ctx, deps.Store); err != nil {
+		if errors.Is(err, context.Canceled) {
+			return 130
+		}
+		fmt.Fprintln(errOut, "Błąd:", err)
+		return 1
+	}
+	fmt.Fprintln(out, "Uruchomiono deinstalator. Program i dane zostaną usunięte.")
+	return 0
+}
+
 func reportError(ctx context.Context, err error, errOut io.Writer) int {
 	if errors.Is(err, context.Canceled) {
 		return 130
@@ -237,6 +294,7 @@ Polecenia:
   login        Zaloguj się przez przeglądarkę i zapisz sesję
   logout       Usuń zapisaną sesję
   frekwencja   Pokaż frekwencję
+  uninstall    Usuń program i wszystkie dane
   help         Pokaż tę pomoc
 
 Opcje frekwencji:
@@ -246,6 +304,13 @@ Opcje frekwencji:
 Globalne:
   --version    Pokaż wersję
   --help       Pokaż pomoc
+`)
+}
+
+func uninstallUsage(w io.Writer) {
+	fmt.Fprint(w, `Użycie: librus uninstall [--yes]
+
+  --yes, -y    Nie pytaj o potwierdzenie.
 `)
 }
 

@@ -138,5 +138,8 @@ func (s *Store) Delete() error {
 			errs = append(errs, err)
 		}
 	}
+	if s.LegacyPath != "" {
+		_ = os.Remove(filepath.Dir(s.LegacyPath))
+	}
 	return errors.Join(errs...)
 }

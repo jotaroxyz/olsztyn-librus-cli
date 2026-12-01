@@ -198,3 +198,47 @@ func TestFrekwencjaEndToEnd(t *testing.T) {
 		}
 	}
 }
+
+func TestUninstallCancelled(t *testing.T) {
+	called := false
+	deps := Deps{
+		Store: testStore(t),
+		Stdin: strings.NewReader("n\n"),
+		Uninstall: func(context.Context, *session.Store) error {
+			called = true
+			return nil
+		},
+	}
+	code, out, _ := runCLI(t, []string{"uninstall"}, deps)
+	if code != 0 || called {
+		t.Fatalf("code=%d called=%v out=%q", code, called, out)
+	}
+	if !strings.Contains(out, "Anulowano") {
+		t.Fatalf("out = %q", out)
+	}
+}
+
+func TestUninstallYes(t *testing.T) {
+	called := false
+	deps := Deps{
+		Store: testStore(t),
+		Uninstall: func(context.Context, *session.Store) error {
+			called = true
+			return nil
+		},
+	}
+	code, out, errOut := runCLI(t, []string{"uninstall", "--yes"}, deps)
+	if code != 0 || !called {
+		t.Fatalf("code=%d called=%v err=%q", code, called, errOut)
+	}
+	if !strings.Contains(out, "Uruchomiono deinstalator") {
+		t.Fatalf("out = %q", out)
+	}
+}
+
+func TestUninstallHelp(t *testing.T) {
+	code, out, _ := runCLI(t, []string{"uninstall", "--help"}, Deps{})
+	if code != 0 || !strings.Contains(out, "Użycie: librus uninstall") {
+		t.Fatalf("code=%d out=%q", code, out)
+	}
+}
