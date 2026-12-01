@@ -76,7 +76,7 @@ jobs:
           $arguments = @(
             "release", "create", "${{ steps.version.outputs.tag }}",
             "dist/librus-setup.exe",
-            "--title", "librus ${{ steps.version.outputs.version }}",
+            "--title", "librus-cli ${{ steps.version.outputs.version }}",
             "--generate-notes"
           )
           if ("${{ steps.version.outputs.tag_exists }}" -ne "true") {
