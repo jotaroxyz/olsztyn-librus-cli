@@ -1,0 +1,48 @@
+param(
+    [string]$Version = "1.1.0"
+)
+
+$ErrorActionPreference = "Stop"
+Set-Location $PSScriptRoot
+
+$go = "C:\Program Files\Go\bin\go.exe"
+if (-not (Test-Path $go)) {
+    $go = "go"
+}
+
+& $go test ./...
+if ($LASTEXITCODE -ne 0) {
+    throw "go test failed"
+}
+
+& $go vet ./...
+if ($LASTEXITCODE -ne 0) {
+    throw "go vet failed"
+}
+
+New-Item -ItemType Directory -Force -Path dist | Out-Null
+& $go build -trimpath -ldflags "-s -w -X librus/internal/version.Version=$Version" -o dist\librus.exe .
+if ($LASTEXITCODE -ne 0) {
+    throw "go build failed"
+}
+
+$isccCandidates = @(
+    "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
+    "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+    "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+) | Where-Object { $_ -and (Test-Path $_) }
+
+$iscc = $isccCandidates | Select-Object -First 1
+if (-not $iscc) {
+    throw "Nie znaleziono Inno Setup 6 (ISCC.exe). Zainstaluj Inno Setup 6."
+}
+
+& $iscc "/DAppVersion=$Version" "installer\librus.iss"
+if ($LASTEXITCODE -ne 0) {
+    throw "ISCC failed"
+}
+
+Write-Host ""
+Write-Host "Zbudowano:"
+Write-Host "  dist\librus.exe"
+Write-Host "  dist\librus-setup.exe"
