@@ -53,3 +53,5 @@ jobs:
           if ($out -notmatch 'build constraints exclude all Go files') {
             throw "GOOS=linux go build did not report build constraints:`n$out"
           }
+          # The runner exits with $LASTEXITCODE after this script, and go build exits 1 on purpose here.
+          exit 0
