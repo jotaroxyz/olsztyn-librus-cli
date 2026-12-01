@@ -130,7 +130,7 @@ func runFrekwencja(ctx context.Context, deps Deps, args []string, out, errOut io
 	flags := flag.NewFlagSet("frekwencja", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	monthArg := flags.String("m", "", "")
-	year := flags.Int("year", 0, "")
+	semesterArg := flags.String("semestr", "", "")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			frekwencjaUsage(out)
@@ -141,11 +141,8 @@ func runFrekwencja(ctx context.Context, deps Deps, args []string, out, errOut io
 	if flags.NArg() > 0 {
 		return fail(errOut, "nieoczekiwany argument: "+flags.Arg(0), frekwencjaUsage)
 	}
-	if *year != 0 && *monthArg == "" {
-		return fail(errOut, "--year wymaga --m.", frekwencjaUsage)
-	}
-	if *year != 0 && (*year < 2000 || *year > 2100) {
-		return fail(errOut, "rok musi być w zakresie 2000-2100.", frekwencjaUsage)
+	if *monthArg != "" && *semesterArg != "" {
+		return fail(errOut, "--m i --semestr wykluczają się.", frekwencjaUsage)
 	}
 	var month time.Month
 	if *monthArg != "" {
@@ -154,6 +151,14 @@ func runFrekwencja(ctx context.Context, deps Deps, args []string, out, errOut io
 			return fail(errOut, err.Error(), frekwencjaUsage)
 		}
 		month = parsed
+	}
+	var semester int
+	if *semesterArg != "" {
+		parsed, err := librus.ParseSemester(*semesterArg)
+		if err != nil {
+			return fail(errOut, err.Error(), frekwencjaUsage)
+		}
+		semester = parsed
 	}
 
 	if deps.Store == nil {
@@ -182,13 +187,17 @@ func runFrekwencja(ctx context.Context, deps Deps, args []string, out, errOut io
 	}
 
 	scope := ""
-	if *monthArg != "" {
-		records = librus.FilterMonth(records, month, *year)
-		scope = librus.MonthLabel(month, *year)
-		if len(records) == 0 {
-			fmt.Fprintf(out, "Brak wpisów: %s.\n", scope)
-			return 0
-		}
+	switch {
+	case *monthArg != "":
+		records = librus.FilterMonth(records, month)
+		scope = librus.MonthNamePL(month)
+	case *semesterArg != "":
+		records = librus.FilterSemester(records, semester)
+		scope = librus.SemesterLabel(semester)
+	}
+	if scope != "" && len(records) == 0 {
+		fmt.Fprintf(out, "Brak wpisów: %s.\n", scope)
+		return 0
 	}
 
 	report, err := librus.Collect(ctx, client, records, librus.DefaultDelay)
@@ -298,8 +307,8 @@ Polecenia:
   help         Pokaż tę pomoc
 
 Opcje frekwencji:
-  --m MIESIĄC  Tylko wybrany miesiąc (listopad, november, 11)
-  --year ROK   Tylko wybrany rok (wymaga --m)
+  --m MIESIĄC      Tylko wybrany miesiąc (listopad, november, 11)
+  --semestr N      Tylko wybrany semestr: 1 (wrzesień–styczeń), 2 (luty–czerwiec)
 
 Globalne:
   --version    Pokaż wersję
@@ -315,9 +324,10 @@ func uninstallUsage(w io.Writer) {
 }
 
 func frekwencjaUsage(w io.Writer) {
-	fmt.Fprint(w, `Użycie: librus frekwencja [--m MIESIĄC] [--year ROK]
+	fmt.Fprint(w, `Użycie: librus frekwencja [--m MIESIĄC | --semestr 1|2]
 
-  --m MIESIĄC  Tylko wybrany miesiąc, np. listopad, pazdziernik, november, lis, 11.
-  --year ROK   Tylko wybrany rok, np. 2026. Wymaga --m.
+  --m MIESIĄC      Tylko wybrany miesiąc, np. listopad, pazdziernik, november, lis, 11.
+  --semestr N      Tylko wybrany semestr: 1 (wrzesień–styczeń), 2 (luty–czerwiec).
+  --m i --semestr wykluczają się.
 `)
 }

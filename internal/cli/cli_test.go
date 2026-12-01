@@ -139,12 +139,34 @@ func TestInvalidMonthDoesNotUseNetwork(t *testing.T) {
 	}
 }
 
-func TestYearRequiresMonth(t *testing.T) {
-	store := testStore(t)
-	saveTestState(t, store)
+func TestInvalidSemesterDoesNotUseNetwork(t *testing.T) {
+	deps := Deps{
+		Store: testStore(t),
+		NewClient: func(*session.State) *librus.Client {
+			t.Fatal("NewClient must not be called for an invalid semester")
+			return nil
+		},
+	}
 
-	code, _, errOut := runCLI(t, []string{"frekwencja", "--year", "2026"}, Deps{Store: store})
-	if code != 1 || !strings.Contains(errOut, "wymaga --m") {
+	for _, input := range []string{"0", "3", "abc"} {
+		code, _, errOut := runCLI(t, []string{"frekwencja", "--semestr", input}, deps)
+		if code != 1 || !strings.Contains(errOut, "semestr musi być 1 lub 2") || !strings.Contains(errOut, "Użycie: librus frekwencja") {
+			t.Fatalf("semestr=%q code=%d err=%q", input, code, errOut)
+		}
+	}
+}
+
+func TestMonthAndSemesterAreExclusive(t *testing.T) {
+	deps := Deps{
+		Store: testStore(t),
+		NewClient: func(*session.State) *librus.Client {
+			t.Fatal("NewClient must not be called when --m and --semestr are combined")
+			return nil
+		},
+	}
+
+	code, _, errOut := runCLI(t, []string{"frekwencja", "--m", "listopad", "--semestr", "1"}, deps)
+	if code != 1 || !strings.Contains(errOut, "--m i --semestr wykluczają się") || !strings.Contains(errOut, "Użycie: librus frekwencja") {
 		t.Fatalf("code=%d err=%q", code, errOut)
 	}
 }
@@ -188,13 +210,21 @@ func TestFrekwencjaEndToEnd(t *testing.T) {
 		},
 	}
 
-	code, out, errOut := runCLI(t, []string{"frekwencja", "--m", "listopad"}, deps)
-	if code != 0 {
-		t.Fatalf("code=%d err=%q", code, errOut)
-	}
-	for _, want := range []string{"Frekwencja — listopad", "Biologia", "100,0%", "Ogółem"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("output missing %q:\n%s", want, out)
+	for _, tc := range []struct {
+		args  []string
+		scope string
+	}{
+		{[]string{"frekwencja", "--m", "listopad"}, "Frekwencja — listopad"},
+		{[]string{"frekwencja", "--semestr", "1"}, "Frekwencja — semestr 1"},
+	} {
+		code, out, errOut := runCLI(t, tc.args, deps)
+		if code != 0 {
+			t.Fatalf("args=%v code=%d err=%q", tc.args, code, errOut)
+		}
+		for _, want := range []string{tc.scope, "Biologia", "100,0%", "Ogółem"} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("args=%v output missing %q:\n%s", tc.args, want, out)
+			}
 		}
 	}
 }

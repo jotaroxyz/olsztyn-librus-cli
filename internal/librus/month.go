@@ -63,21 +63,17 @@ func ParseMonth(s string) (time.Month, error) {
 	return 0, fmt.Errorf("nieznany miesiąc %q, np. listopad, nov lub 11", s)
 }
 
-// FilterMonth keeps records from the given month. A year of 0 matches any year.
-func FilterMonth(records []Attendance, month time.Month, year int) []Attendance {
+// FilterMonth keeps records from the given month, in any year.
+func FilterMonth(records []Attendance, month time.Month) []Attendance {
 	out := make([]Attendance, 0, len(records))
 	for _, record := range records {
 		day, err := time.Parse("2006-01-02", record.Date)
 		if err != nil {
 			continue
 		}
-		if day.Month() != month {
-			continue
+		if day.Month() == month {
+			out = append(out, record)
 		}
-		if year != 0 && day.Year() != year {
-			continue
-		}
-		out = append(out, record)
 	}
 	return out
 }
@@ -102,12 +98,4 @@ func MonthNamePL(m time.Month) string {
 		return ""
 	}
 	return monthNamesPL[m]
-}
-
-func MonthLabel(m time.Month, year int) string {
-	name := MonthNamePL(m)
-	if year == 0 {
-		return name
-	}
-	return fmt.Sprintf("%s %d", name, year)
 }

@@ -26,6 +26,7 @@ Po instalacji otwórz **nowy** terminal — dopiero wtedy zadziała `librus`.
 | `librus login` | Otwiera Edge na stronie logowania i zapisuje sesję. |
 | `librus frekwencja` | Pokazuje frekwencję z zapisanej sesji. |
 | `librus frekwencja --m listopad` | Ogranicza wynik do wybranego miesiąca. |
+| `librus frekwencja --semestr 1` | Ogranicza wynik do wybranego semestru. |
 | `librus logout` | Usuwa zapisaną sesję. |
 | `librus uninstall` | Usuwa program, wpis PATH i wszystkie dane. |
 
@@ -37,7 +38,8 @@ librus frekwencja
 librus frekwencja --m listopad
 librus frekwencja --m november
 librus frekwencja --m 11
-librus frekwencja --m listopad --year 2026
+librus frekwencja --semestr 1
+librus frekwencja --semestr 2
 librus logout
 librus uninstall
 ```
@@ -46,7 +48,9 @@ librus uninstall
 
 **Sesja.** Pozostałe polecenia wymagają zapisanej sesji. Jeśli jej nie ma albo wygasła, program powie: `Uruchom: librus login`. `librus frekwencja` nigdy nie otwiera przeglądarki sam.
 
-**Miesiące.** `--m` przyjmuje polskie i angielskie nazwy miesięcy, skróty oraz liczby 1–12. `--year` jest opcjonalny; bez niego liczy się każdy pasujący miesiąc w pobranych danych.
+**Miesiące.** `--m` przyjmuje polskie i angielskie nazwy miesięcy, skróty oraz liczby 1–12.
+
+**Semestry.** `--semestr 1` oznacza wrzesień–styczeń, `--semestr 2` luty–czerwiec. Lipiec i sierpień nie należą do żadnego semestru. `--m` i `--semestr` wykluczają się.
 
 **Deinstalacja.** `librus uninstall` usuwa program, wpis PATH i wszystkie dane: sesję oraz starą sesję z `%LOCALAPPDATA%\frekwencja`. Domyślnie pyta o potwierdzenie; `--yes` pomija pytanie. Deinstalator uruchamia się po zakończeniu polecenia i może potrwać kilka sekund.
 

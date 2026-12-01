@@ -83,40 +83,29 @@ func TestFilterMonth(t *testing.T) {
 		record("5", "not-a-date", "5", "100", "10"),
 	}
 
-	byMonth := FilterMonth(records, time.November, 0)
+	byMonth := FilterMonth(records, time.November)
 	if len(byMonth) != 3 {
-		t.Errorf("month-only = %d records, want 3", len(byMonth))
+		t.Errorf("november = %d records, want 3", len(byMonth))
 	}
 	if byMonth == nil {
 		t.Error("FilterMonth returned nil")
 	}
-
-	byMonthYear := FilterMonth(records, time.November, 2026)
-	if len(byMonthYear) != 2 {
-		t.Errorf("month+year = %d records, want 2", len(byMonthYear))
-	}
-	for _, got := range byMonthYear {
-		if got.Date[:7] != "2026-11" {
+	for _, got := range byMonth {
+		if got.Date[:7] != "2026-11" && got.Date[:7] != "2025-11" {
 			t.Errorf("unexpected record %s", got.Date)
 		}
 	}
 
-	if got := FilterMonth(nil, time.November, 0); got == nil || len(got) != 0 {
+	if got := FilterMonth(nil, time.November); got == nil || len(got) != 0 {
 		t.Errorf("nil input = %v, want empty non-nil", got)
 	}
 }
 
-func TestMonthLabels(t *testing.T) {
+func TestMonthNames(t *testing.T) {
 	if got := MonthNamePL(time.November); got != "listopad" {
 		t.Errorf("MonthNamePL = %q", got)
 	}
 	if got := MonthNamePL(time.May); got != "maj" {
 		t.Errorf("MonthNamePL = %q", got)
-	}
-	if got := MonthLabel(time.November, 2026); got != "listopad 2026" {
-		t.Errorf("MonthLabel = %q", got)
-	}
-	if got := MonthLabel(time.November, 0); got != "listopad" {
-		t.Errorf("MonthLabel no year = %q", got)
 	}
 }
