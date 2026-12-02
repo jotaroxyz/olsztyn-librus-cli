@@ -25,7 +25,8 @@ const (
 
 	gatewayPrefix   = "/gateway/api/2.0/"
 	attendancesPath = gatewayPrefix + "Attendances?showPresences=true"
-	userPagePath    = "/przegladaj_nb/uczen"
+	lessonsPath     = gatewayPrefix + "Lessons"
+	subjectsPath    = gatewayPrefix + "Subjects"
 	timetablesPath  = gatewayPrefix + "Timetables?weekStart="
 	noticesPath     = "/ogloszenia"
 	oauthCookie     = "oauth_token"
@@ -39,6 +40,8 @@ var ErrUnauthorized = errors.New("sesja wygasła")
 
 // ErrNoAttendances means the server returned no attendance list.
 var ErrNoAttendances = errors.New("brak listy frekwencji")
+
+var errMissingCatalog = errors.New("brak listy w katalogu")
 
 type AuthError struct {
 	Code string
@@ -97,6 +100,16 @@ type Attendance struct {
 
 type AttendancesResponse struct {
 	Attendances []Attendance `json:"Attendances"`
+}
+
+type Lesson struct {
+	Id      FlexID `json:"Id"`
+	Subject ID     `json:"Subject"`
+}
+
+type Subject struct {
+	Id   FlexID `json:"Id"`
+	Name string `json:"Name"`
 }
 
 type Entry struct {
@@ -193,9 +206,30 @@ func (c *Client) Attendances(ctx context.Context) ([]Attendance, error) {
 	})
 }
 
-func (c *Client) UserPage(ctx context.Context) (string, error) {
-	body, err := c.get(ctx, userPagePath, false)
-	return string(body), err
+func (c *Client) Lessons(ctx context.Context) ([]Lesson, error) {
+	return getAPI(c, ctx, lessonsPath, func(body []byte) ([]Lesson, error) {
+		var res struct{ Lessons []Lesson }
+		if err := json.Unmarshal(body, &res); err != nil {
+			return nil, err
+		}
+		if res.Lessons == nil {
+			return nil, errMissingCatalog
+		}
+		return res.Lessons, nil
+	})
+}
+
+func (c *Client) Subjects(ctx context.Context) ([]Subject, error) {
+	return getAPI(c, ctx, subjectsPath, func(body []byte) ([]Subject, error) {
+		var res struct{ Subjects []Subject }
+		if err := json.Unmarshal(body, &res); err != nil {
+			return nil, err
+		}
+		if res.Subjects == nil {
+			return nil, errMissingCatalog
+		}
+		return res.Subjects, nil
+	})
 }
 
 func (c *Client) Timetables(ctx context.Context, weekStart string) (Timetable, error) {
@@ -212,7 +246,7 @@ func (c *Client) Timetables(ctx context.Context, weekStart string) (Timetable, e
 	return timetable, err
 }
 
-func getAPI[T []Attendance | Timetable | *string | *SchoolYear](c *Client, ctx context.Context, path string, decode func([]byte) (T, error)) (T, error) {
+func getAPI[T []Attendance | []Lesson | []Subject | Timetable | *string | *SchoolYear](c *Client, ctx context.Context, path string, decode func([]byte) (T, error)) (T, error) {
 	resp, target, err := c.send(ctx, path, false)
 	if err != nil {
 		return nil, err

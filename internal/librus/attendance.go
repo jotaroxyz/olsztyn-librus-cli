@@ -2,10 +2,8 @@ package librus
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sort"
-	"strings"
 	"time"
 
 	"golang.org/x/text/collate"
@@ -14,11 +12,6 @@ import (
 
 // DefaultDelay is the pause between timetable requests.
 const DefaultDelay = 250 * time.Millisecond
-
-type Fetcher interface {
-	UserPage(ctx context.Context) (string, error)
-	Timetables(ctx context.Context, weekStart string) (Timetable, error)
-}
 
 type Row struct {
 	Name    string
@@ -34,7 +27,7 @@ type Row struct {
 type WarningKind int
 
 const (
-	WarnNoNames WarningKind = iota
+	WarnSubjectCatalog WarningKind = iota
 	WarnNoTimetable
 	WarnDuplicateRecords
 	WarnConflictingRecords
@@ -127,11 +120,11 @@ func Collect(ctx context.Context, fetcher Fetcher, records []Attendance, delay t
 		return nil, ErrNoAttendances
 	}
 
-	names, conflicts, warnings, err := resolveNames(ctx, fetcher, records, delay)
+	names, warnings, err := resolveNames(ctx, fetcher, records, delay)
 	if err != nil {
 		return nil, err
 	}
-	rows, total, aggregateWarnings := aggregate(records, names, conflicts)
+	rows, total, aggregateWarnings := aggregate(records, names)
 	first, last := dateRange(records)
 	return &Report{
 		Rows:      rows,
@@ -143,97 +136,7 @@ func Collect(ctx context.Context, fetcher Fetcher, records []Attendance, delay t
 	}, nil
 }
 
-// resolveNames names every lesson id, first from the user page, then week by
-// week from the timetable until no id is left unnamed.
-func resolveNames(ctx context.Context, fetcher Fetcher, records []Attendance, delay time.Duration) (map[string]string, map[string]bool, []Warning, error) {
-	if len(records) == 0 {
-		return nil, nil, nil, ctx.Err()
-	}
-
-	names := map[string]string{}
-	conflicts := map[string]bool{}
-	warnings := []Warning{}
-
-	// add reports whether the id now has a name, so callers can drop it from pending.
-	add := func(id, name string) bool {
-		if id == "" {
-			return false
-		}
-		name = strings.TrimSpace(name)
-		if name == "" {
-			return false
-		}
-		if old, ok := names[id]; ok {
-			if old != name {
-				conflicts[id] = true
-			}
-			return true
-		}
-		names[id] = name
-		return true
-	}
-
-	byID := make(map[string]Attendance, len(records))
-	pending := map[string]bool{}
-	for _, record := range records {
-		byID[string(record.Id)] = record
-		pending[string(record.Lesson.Id)] = true
-	}
-
-	page, err := fetcher.UserPage(ctx)
-	if err := ctx.Err(); err != nil {
-		return nil, nil, nil, err
-	}
-	if err != nil {
-		if errors.Is(err, ErrUnauthorized) {
-			return nil, nil, nil, err
-		}
-		warnings = append(warnings, Warning{Kind: WarnNoNames})
-	} else {
-		addNamesFromHTML(page, byID, func(id, name string) {
-			if add(id, name) {
-				delete(pending, id)
-			}
-		})
-	}
-
-	if len(pending) > 0 {
-		for _, week := range weekStarts(records) {
-			timetable, err := fetcher.Timetables(ctx, week)
-			if err := ctx.Err(); err != nil {
-				return nil, nil, nil, err
-			}
-			if err != nil {
-				if errors.Is(err, ErrUnauthorized) {
-					return nil, nil, nil, err
-				}
-				warnings = append(warnings, Warning{Kind: WarnNoTimetable})
-				break
-			}
-			for _, entries := range timetable {
-				for _, entry := range entries {
-					if add(string(entry.Lesson.Id), entry.Subject.Name) {
-						delete(pending, string(entry.Lesson.Id))
-					}
-				}
-			}
-			if len(pending) == 0 {
-				break
-			}
-			if delay > 0 {
-				select {
-				case <-ctx.Done():
-					return nil, nil, nil, ctx.Err()
-				case <-time.After(delay):
-				}
-			}
-		}
-	}
-
-	return names, conflicts, warnings, nil
-}
-
-func aggregate(records []Attendance, names map[string]string, conflicts map[string]bool) ([]Row, Row, []Warning) {
+func aggregate(records []Attendance, names map[FlexID]string) ([]Row, Row, []Warning) {
 	unique := make(map[string]Attendance, len(records))
 	ambiguous := map[string]bool{}
 	for _, record := range records {
@@ -250,10 +153,10 @@ func aggregate(records []Attendance, names map[string]string, conflicts map[stri
 	unresolved := false
 	unknownTypes := 0
 	for key, record := range unique {
-		id := string(record.Lesson.Id)
-		name, ok := names[id]
-		if !ok || conflicts[id] {
-			name = "Nieznany przedmiot (" + id + ")"
+		id := record.Lesson.Id
+		name := names[id]
+		if name == "" {
+			name = "Nieznany przedmiot (" + string(id) + ")"
 			unresolved = true
 		}
 		row, ok := rows[name]
@@ -312,22 +215,4 @@ func dateRange(records []Attendance) (string, string) {
 		}
 	}
 	return first, last
-}
-
-func weekStarts(records []Attendance) []string {
-	set := map[string]bool{}
-	for _, record := range records {
-		day, ok := parseDate(record.Date)
-		if !ok {
-			continue
-		}
-		offset := (int(day.Weekday()) + 6) % 7
-		set[day.AddDate(0, 0, -offset).Format(dateLayout)] = true
-	}
-	weeks := make([]string, 0, len(set))
-	for week := range set {
-		weeks = append(weeks, week)
-	}
-	sort.Sort(sort.Reverse(sort.StringSlice(weeks)))
-	return weeks
 }

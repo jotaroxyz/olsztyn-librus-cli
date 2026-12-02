@@ -55,7 +55,7 @@ migration.
 | `internal/session` | `session.dat`, the DPAPI seal, legacy migration | phrase a failure for the user |
 | `internal/update` | `update.json`, the 15-minute check, the notice text, `RemoveCache` | fail a command |
 | `internal/browser` | Edge discovery, the throwaway profile, cookie capture | seal or store the session |
-| `internal/librus` | API client, scraping, aggregation, month/semester parsing, the percent and label strings | compose the report |
+| `internal/librus` | API client, name resolution, aggregation, month/semester parsing, the percent and label strings | compose the report |
 | `internal/render` | every character of the report, including its warnings and title | fetch, compute statistics |
 | `internal/cli` | command parsing, `Deps`, error→sentence mapping, exit codes | know about chromedp |
 | `internal/uninstall` | deleting owned data, launching Inno | know other packages' file names |
@@ -89,7 +89,10 @@ instead of being saved.
   numeric `Class.Id` → `Classes/{id}`) and its inclusive school-year bounds.
   semester 1 includes the cutoff; semester 2 starts the next day. do not use the
   clock, follow JSON `Url` fields, or infer attendance from `Realizations`.
-  only retained records drive names enrichment.
+  only retained lesson IDs drive name resolution. conflicting catalog links or
+  names stay unresolved. timetable fallback skips weeks without retained records
+  for ids still missing names. contradictory names in fetched timetables stay
+  unresolved; unnecessary weeks are not searched.
 - `parseDate` is the only date parser; dates are never guessed. Unparseable dates
   are skipped by the month/semester filters and by the date-range line, but an
   unfiltered report still counts those records in the totals.
@@ -210,8 +213,5 @@ Do not "fix" these without a concrete reason:
 - `session.Load` performs the legacy migration, so a read writes once. It is
   bounded to the first run after an upgrade.
 - Usage errors and runtime failures both exit 1. Nothing consumes the difference.
-- `internal/librus` keeps the client, the scraping, the aggregation and the locale
-  parsing in one package, split by file (`client.go`, `scrape.go`,
-  `attendance.go`, `month.go`, `semester.go`).
 - Browser login failures are not typed; they are leaf failures printed with one
   prefix.

@@ -140,8 +140,8 @@ func count(n int, one, few, many string) string {
 // warningText renders a warning in Polish.
 func warningText(w librus.Warning) string {
 	switch w.Kind {
-	case librus.WarnNoNames:
-		return "Nie udało się odczytać nazw przedmiotów z HTML."
+	case librus.WarnSubjectCatalog:
+		return "Nie udało się odczytać katalogu lekcji lub przedmiotów."
 	case librus.WarnNoTimetable:
 		return "Nie udało się pobrać planu lekcji."
 	case librus.WarnDuplicateRecords:

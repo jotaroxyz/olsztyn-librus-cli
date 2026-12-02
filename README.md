@@ -73,6 +73,8 @@ Przy pierwszym uruchomieniu stara sesja z `%LOCALAPPDATA%\frekwencja\session.jso
 
 Wynik powstaje z wpisów zwróconych przez API frekwencji Librusa. Nawet bez filtra API może nie zwrócić pełnej historii ani wpisów ze wszystkich zrealizowanych zajęć. Program nie uzupełnia braków planem lekcji: brak wpisu nie jest liczony jako obecność. Procent nie jest oficjalną statystyką szkoły.
 
+Nazwy przedmiotów pochodzą z `Lessons` i `Subjects`. Plan lekcji w formacie JSON służy tylko do ustalenia brakujących nazw, nie frekwencji.
+
 Domyślnie: `(obecności + spóźnienia) / (obecności + spóźnienia + nieobecności U i NU)`. Zwolnienia są poza procentem.
 
 ## Aktualizacje

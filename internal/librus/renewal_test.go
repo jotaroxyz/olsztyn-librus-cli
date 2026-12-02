@@ -87,12 +87,12 @@ func TestRenewalReplaysAndScopesCookie(t *testing.T) {
 				t.Error("missing saved portal cookie")
 			}
 			w.Header().Set("Set-Cookie", "oauth_token=fresh")
-		case userPagePath:
-			wantOAuth(t, r, "")
+		case lessonsPath:
+			wantOAuth(t, r, "fresh")
 			if cookie, err := r.Cookie(portalCookie); err != nil || cookie.Value != "signed-in" {
 				t.Error("missing saved portal cookie")
 			}
-			http.Redirect(w, r, other.URL+gatewayPrefix+"user-page", http.StatusFound)
+			http.Redirect(w, r, other.URL+lessonsPath, http.StatusFound)
 		default:
 			t.Errorf("unexpected request: %s", r.URL.RequestURI())
 		}
@@ -114,7 +114,7 @@ func TestRenewalReplaysAndScopesCookie(t *testing.T) {
 		redirected = true
 		return nil
 	}
-	_, err := c.UserPage(ctx)
+	_, err := c.Lessons(ctx)
 	wantBlockedRedirect(t, err)
 	if redirected {
 		t.Fatal("cross-origin redirect reached the custom callback")
@@ -143,9 +143,9 @@ func wantBlockedRedirect(t *testing.T, err error) {
 func TestCommandRedirectPolicy(t *testing.T) {
 	t.Run("different scheme", func(t *testing.T) {
 		c := renewalClient(t, func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, "https://"+r.Host+userPagePath, http.StatusFound)
+			http.Redirect(w, r, "https://"+r.Host+attendancesPath, http.StatusFound)
 		})
-		_, err := c.UserPage(context.Background())
+		_, err := c.Attendances(context.Background())
 		wantBlockedRedirect(t, err)
 	})
 	t.Run("callback rewrites target", func(t *testing.T) {
@@ -163,7 +163,7 @@ func TestCommandRedirectPolicy(t *testing.T) {
 			next.URL.Host = target.Host
 			return nil
 		}
-		_, err := c.UserPage(context.Background())
+		_, err := c.Attendances(context.Background())
 		wantBlockedRedirect(t, err)
 		if !called {
 			t.Fatal("same-origin redirect did not reach the custom callback")
@@ -173,9 +173,9 @@ func TestCommandRedirectPolicy(t *testing.T) {
 		var requests atomic.Int32
 		c := renewalClient(t, func(w http.ResponseWriter, r *http.Request) {
 			requests.Add(1)
-			http.Redirect(w, r, userPagePath, http.StatusFound)
+			http.Redirect(w, r, attendancesPath, http.StatusFound)
 		})
-		_, err := c.UserPage(context.Background())
+		_, err := c.Attendances(context.Background())
 		if err == nil || !strings.Contains(err.Error(), "stopped after 10 redirects") || requests.Load() != 10 {
 			t.Fatalf("requests = %d, err = %v; want 10 requests and a redirect limit error", requests.Load(), err)
 		}
@@ -191,7 +191,7 @@ func TestRenewalRequiresEligibleExpiry(t *testing.T) {
 	for _, tc := range []struct{ name, code, redirect string }{
 		{"login", expiredCode, ""},
 		{"generic denial", "AccessDenied", ""},
-		{"non-gateway", expiredCode, userPagePath},
+		{"non-gateway", expiredCode, "/loguj"},
 		{"off-port", expiredCode, other.URL + attendancesPath},
 		{"missing portal cookie", expiredCode, ""},
 		{"quoted empty OAuth", expiredCode, ""},
@@ -273,13 +273,54 @@ func TestFailedRenewalFallsBackAndIsNotRepeated(t *testing.T) {
 	}
 }
 
+func TestCatalogReplayFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		status     int
+	}{
+		{"login HTML", `<html><form>Logowanie</form></html>`, http.StatusOK},
+		{"malformed JSON", `{"Lessons":`, http.StatusOK},
+		{"HTTP failure", "", http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			c := renewalClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.RequestURI() != lessonsPath {
+					if r.URL.RequestURI() == noticesPath {
+						w.Header().Set("Set-Cookie", "oauth_token=fresh; Path=/gateway")
+						return
+					}
+					t.Errorf("unexpected request: %s", r.URL.RequestURI())
+					http.NotFound(w, r)
+					return
+				}
+				if calls.Add(1) == 1 {
+					wantOAuth(t, r, "old")
+					deny(w, expiredCode)
+					return
+				}
+				wantOAuth(t, r, "fresh")
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			})
+			records := []Attendance{record("1", "2026-11-02", "1", "100", "10")}
+			report, err := Collect(context.Background(), c, records, 0)
+			wantAuthCode(t, err, expiredCode)
+			if report != nil || c.renewed != nil || calls.Load() != 2 {
+				t.Errorf("report = %v, adopted token = %t, lessons requests = %d; want no report, no token adoption and two lessons requests", report, c.renewed != nil, calls.Load())
+			}
+		})
+	}
+}
+
 func TestCanceledRenewalInterruptsReport(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c := renewalClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.RequestURI() {
-		case userPagePath:
-		case timetablesPath + "2026-11-02":
+		case lessonsPath:
+			_, _ = io.WriteString(w, `{"Lessons":[{"Id":10,"Subject":{"Id":7}}]}`)
+		case subjectsPath:
 			deny(w, expiredCode)
 		case noticesPath:
 			cancel()

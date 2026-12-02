@@ -93,7 +93,7 @@ func TestRenderTitle(t *testing.T) {
 func TestRenderWarnings(t *testing.T) {
 	report := testReport()
 	report.Warnings = []librus.Warning{
-		{Kind: librus.WarnNoNames},
+		{Kind: librus.WarnSubjectCatalog},
 		{Kind: librus.WarnNoTimetable},
 		{Kind: librus.WarnConflictingRecords, Count: 3},
 		{Kind: librus.WarnUnknownTypes, Count: 4},
@@ -101,7 +101,7 @@ func TestRenderWarnings(t *testing.T) {
 	}
 	text := renderString(t, report, false)
 	for _, want := range []string{
-		"Nie udało się odczytać nazw przedmiotów z HTML.",
+		"Nie udało się odczytać katalogu lekcji lub przedmiotów.",
 		"Nie udało się pobrać planu lekcji.",
 		"Sprzeczne wpisy: 3. Wyłączono z procentu.",
 		"Nieznane lub sprzeczne typy: 4. Wyłączono z procentu.",

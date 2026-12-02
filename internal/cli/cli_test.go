@@ -181,7 +181,7 @@ func TestFrekwencjaTimetableRenewal(t *testing.T) {
 		wantSuccess     bool
 	}{
 		{"null timetable", `{"Timetable":null}`, false},
-		{"valid", `{"Timetable":{"Monday":[{"Lesson":{"Id":10},"Subject":{"Name":"Biologia"}}]}}`, true},
+		{"valid", namedTimetable, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := testStore(t)
@@ -199,11 +199,11 @@ func TestFrekwencjaTimetableRenewal(t *testing.T) {
 			var timetables atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.RequestURI() {
-				case "/gateway/api/2.0/Attendances?showPresences=true":
-					_, _ = io.WriteString(w, `{"Attendances":[{"Id":1,"Date":"2026-11-03","LessonNo":1,"Type":{"Id":100},"Lesson":{"Id":10}}]}`)
-				case "/przegladaj_nb/uczen":
-					_, _ = io.WriteString(w, "<html></html>")
-				case "/gateway/api/2.0/Timetables?weekStart=2026-11-02":
+				case attendancesURI:
+					_, _ = io.WriteString(w, oneAttendance)
+				case lessonsURI:
+					_, _ = io.WriteString(w, `{"Lessons":[]}`)
+				case timetableURI + "2026-11-02":
 					if timetables.Add(1) == 1 {
 						w.WriteHeader(http.StatusUnauthorized)
 						_, _ = io.WriteString(w, `{"Code":"TokenIsExpired"}`)
@@ -302,7 +302,8 @@ func TestHelpDoesNotNotifyUpdate(t *testing.T) {
 func TestFrekwencjaNotifiesUpdate(t *testing.T) {
 	deps := frekwencjaServer(t,
 		attendanceGET{path: attendancesURI, body: oneAttendance},
-		attendanceGET{path: userPageURI, body: namedAttendance},
+		attendanceGET{path: lessonsURI, body: namedLessons},
+		attendanceGET{path: subjectsURI, body: namedSubjects},
 	)
 	var notified []string
 	deps.NotifyUpdate = func(_ context.Context, w io.Writer) {
