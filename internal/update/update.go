@@ -1,5 +1,4 @@
-// Package update checks GitHub for a newer release and prints a one-line
-// notice. Every failure is silent: an update check must never break a command.
+// Package update checks GitHub for newer releases and opens installer links.
 package update
 
 import (
@@ -22,14 +21,16 @@ const (
 	// CacheFile is the update-check cache name next to the session file.
 	CacheFile = "update.json"
 
-	releasesPage = "https://github.com/jotaroxyz/olsztyn-librus-cli/releases/latest"
+	releasesURL  = "https://github.com/jotaroxyz/olsztyn-librus-cli/releases"
+	releasesPage = releasesURL + "/latest"
 	cacheTTL     = 15 * time.Minute
 )
 
 var (
-	latestURL  = "https://api.github.com/repos/jotaroxyz/olsztyn-librus-cli/releases/latest"
-	httpClient = &http.Client{Timeout: 2 * time.Second}
-	now        = time.Now
+	latestURL         = "https://api.github.com/repos/jotaroxyz/olsztyn-librus-cli/releases/latest"
+	httpClient        = &http.Client{Timeout: 2 * time.Second}
+	now               = time.Now
+	errInvalidRelease = errors.New("github: nieprawidłowe dane wydania")
 )
 
 type cache struct {
@@ -75,6 +76,14 @@ func Notify(ctx context.Context, current string, w io.Writer, cachePath string) 
 }
 
 func latestVersion(ctx context.Context) (string, error) {
+	tag, err := fetchReleaseTag(ctx, false)
+	if err == nil && tag == "" {
+		return "", errors.New("github: brak tag_name")
+	}
+	return tag, err
+}
+
+func fetchReleaseTag(ctx context.Context, strict bool) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL, nil)
 	if err != nil {
 		return "", err
@@ -92,11 +101,14 @@ func latestVersion(ctx context.Context) (string, error) {
 	var release struct {
 		TagName string `json:"tag_name"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
+	dec := json.NewDecoder(resp.Body)
+	if err := dec.Decode(&release); err != nil {
 		return "", err
 	}
-	if release.TagName == "" {
-		return "", errors.New("github: brak tag_name")
+	if strict {
+		if err := dec.Decode(&struct{}{}); err != io.EOF {
+			return "", errInvalidRelease
+		}
 	}
 	return release.TagName, nil
 }

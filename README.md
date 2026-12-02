@@ -34,6 +34,7 @@ Po instalacji otwórz **nowy** terminal — dopiero wtedy zadziała `librus`.
 | `librus exams` | Pokazuje terminy od dziś (czasu warszawskiego); rozpoznaje sprawdziany i egzaminy po słowach w kategorii lub treści. |
 | `librus homework` | Pokazuje zadania według terminu oddania, bez terminu na końcu. Nie pobiera załączników. |
 | `librus logout` | Usuwa zapisaną sesję. |
+| `librus update` | Sprawdza w GitHubie, czy jest nowsza wersja, i otwiera link do instalatora. |
 | `librus uninstall` | Usuwa program, wpis PATH i wszystkie dane. |
 
 Przykłady:
@@ -84,7 +85,9 @@ Domyślnie: `(obecności + spóźnienia) / (obecności + spóźnienia + nieobecn
 
 ## Aktualizacje
 
-Program sprawdza najwyżej raz na 15 minut, czy jest nowsza wersja, i wypisuje jednolinijkową informację z linkiem do pobrania. Pomoc globalna, `uninstall` i przerwane polecenia nie sprawdzają. Pomoc dla konkretnego polecenia i błędne opcje mogą wyświetlić informację o aktualizacji. Brak internetu nic nie psuje: program działa normalnie i nic nie wypisuje.
+`librus update` sprawdza najnowsze wydanie w GitHubie bez logowania i bez użycia pamięci podręcznej. Jeśli jest nowsza wersja, otwiera link do jej pliku `librus-setup.exe` w domyślnej przeglądarce. Jeśli nie uda się otworzyć przeglądarki, program wypisze link. Po pobraniu uruchom zwykły instalator ręcznie. Instalator nie wymaga uprawnień administratora i zachowuje zapisaną sesję.
+
+Automatyczne sprawdzanie odbywa się najwyżej raz na 15 minut. Powiadomienie zawiera link do pobrania. Pomoc globalna, `update`, `uninstall` i przerwane polecenia pomijają automatyczne sprawdzanie. Pomoc dla innych poleceń i błędne opcje mogą wyświetlić powiadomienie. Błędy automatycznego sprawdzania nie przerywają polecenia.
 
 ## Build
 

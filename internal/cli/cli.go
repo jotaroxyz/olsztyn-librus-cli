@@ -22,14 +22,15 @@ import (
 // ExitInterrupted is the exit code of a cancelled command.
 const ExitInterrupted = 130
 
-// Deps keeps the command layer testable: main supplies the real browser login,
-// API client and update notice, tests can supply fakes.
+// Deps keeps the command layer testable: main supplies the real dependencies,
+// tests can supply fakes.
 type Deps struct {
 	Store        *session.Store
 	Login        func(context.Context) (*session.State, error)
 	NewClient    func(*session.State) *librus.Client
 	Now          func() time.Time
 	Uninstall    func(context.Context, *session.Store) error
+	Update       func(context.Context) (string, error)
 	NotifyUpdate func(context.Context, io.Writer)
 	Stdin        io.Reader
 	Stdout       io.Writer
@@ -53,8 +54,7 @@ func Run(ctx context.Context, args []string, deps Deps) int {
 
 	command, rest := args[0], args[1:]
 	code := dispatch(ctx, command, rest, deps, out, errOut)
-	// uninstall is about to wipe the install the notice would point at.
-	if code != ExitInterrupted && command != "uninstall" && deps.NotifyUpdate != nil {
+	if code != ExitInterrupted && command != "update" && command != "uninstall" && deps.NotifyUpdate != nil {
 		deps.NotifyUpdate(ctx, errOut)
 	}
 	return code
@@ -73,6 +73,8 @@ func dispatch(ctx context.Context, command string, rest []string, deps Deps, out
 		return runFrekwencja(ctx, deps, rest, out, errOut)
 	case "grades", "average", "timetable", "exams", "homework":
 		return runSchool(ctx, command, deps, rest, out, errOut)
+	case "update":
+		return runUpdate(ctx, deps, rest, out, errOut)
 	case "uninstall":
 		return runUninstall(ctx, deps, rest, out, errOut)
 	default:
@@ -178,6 +180,35 @@ func runFrekwencja(ctx context.Context, deps Deps, args []string, out, errOut io
 	}
 
 	return reportRenderError(errOut, render.Render(out, report, f.scope, colorEnabled(out)))
+}
+
+func runUpdate(ctx context.Context, deps Deps, args []string, out, errOut io.Writer) int {
+	if done, code := parseFlags(commandFlags("update"), args, updateUsage, out, errOut); done {
+		return code
+	}
+	if ctx.Err() != nil {
+		return ExitInterrupted
+	}
+	if deps.Update == nil {
+		return missingDependency(errOut, "aktualizacja")
+	}
+
+	url, err := deps.Update(ctx)
+	switch {
+	case ctx.Err() != nil || errors.Is(err, context.Canceled):
+		return ExitInterrupted
+	case err != nil && url != "":
+		fmt.Fprintf(errOut, "Błąd: nie udało się otworzyć przeglądarki. Pobierz i uruchom instalator ręcznie: %s\n", url)
+		return 1
+	case err != nil:
+		fmt.Fprintln(errOut, "Błąd: nie udało się odczytać poprawnych danych o najnowszym wydaniu z GitHuba.")
+		return 1
+	case url == "":
+		fmt.Fprintln(out, "Brak nowszej wersji.")
+	default:
+		fmt.Fprintln(out, "Otwarto link do instalatora w domyślnej przeglądarce. Po pobraniu uruchom instalator ręcznie.")
+	}
+	return 0
 }
 
 func runUninstall(ctx context.Context, deps Deps, args []string, out, errOut io.Writer) int {
@@ -351,6 +382,7 @@ Polecenia:
   timetable    Pokaż plan tygodnia (z --tomorrow: tylko jutro)
   exams        Pokaż nadchodzące sprawdziany i egzaminy
   homework     Pokaż zadania domowe według terminu oddania
+  update       Sprawdź dostępność aktualizacji i otwórz link do instalatora
   uninstall    Usuń program i wszystkie dane
   help         Pokaż tę pomoc
 
@@ -370,6 +402,14 @@ func loginUsage(w io.Writer) {
 
 func logoutUsage(w io.Writer) {
 	fmt.Fprintln(w, "Użycie: librus logout")
+}
+
+func updateUsage(w io.Writer) {
+	fmt.Fprint(w, `Użycie: librus update
+
+  Sprawdza w GitHubie, czy jest nowsza wersja, i otwiera link do instalatora
+  w domyślnej przeglądarce. Po pobraniu uruchom instalator ręcznie.
+`)
 }
 
 func uninstallUsage(w io.Writer) {

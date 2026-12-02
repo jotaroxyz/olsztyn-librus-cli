@@ -30,6 +30,9 @@ func main() {
 		NewClient: librus.NewCommandClient,
 		Now:       time.Now,
 		Uninstall: uninstall.Run,
+		Update: func(ctx context.Context) (string, error) {
+			return update.Run(ctx, version.Version)
+		},
 		NotifyUpdate: func(ctx context.Context, w io.Writer) {
 			update.Notify(ctx, version.Version, w, update.DefaultCachePath())
 		},

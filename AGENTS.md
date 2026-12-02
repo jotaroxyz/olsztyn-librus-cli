@@ -53,7 +53,7 @@ migration.
 | --- | --- | --- |
 | `internal/appdata` | where the data directory is (`Dir`, `File`, file modes) | read, write, delete |
 | `internal/session` | `session.dat`, the DPAPI seal, legacy migration | phrase a failure for the user |
-| `internal/update` | `update.json`, the 15-minute check, the notice text, `RemoveCache` | fail a command |
+| `internal/update` | `update.json`, the cached notice, the fresh release check, the browser handoff | execute an installer |
 | `internal/browser` | Edge discovery, the throwaway profile, cookie capture | seal or store the session |
 | `internal/librus` | API client, name resolution, aggregation, month/semester parsing, the percent and label strings | compose the report |
 | `internal/render` | every character of the report, including its warnings and title | fetch, compute statistics |
@@ -64,7 +64,7 @@ Imports flow one way:
 
 - `main` → everything, as wiring only.
 - `cli` → {`librus`, `render`, `session`, `version`}. It must not import
-  `browser`: `main` passes the login function in through `Deps`.
+  `browser` or `update`: `main` supplies both through `Deps`.
 - `render` → `librus` → `session` (for the cookie type), which is why both are
   unbuildable off Windows; `browser` → {`librus`, `session`}.
 - `uninstall` → {`browser`, `session`, `update`}.
@@ -143,11 +143,10 @@ instead of being saved.
   `Exams` and weekly `Schedule` (Monday–Sunday). For `--tomorrow`, use `AddDate`
   and pass the exact date to `Schedule` in single-day mode, even on weekends.
 - Cancellation returns `cli.ExitInterrupted` (130). Never write the literal.
-- The update notice is decided in `cli.Run`: no notice for `help` or `uninstall`,
-  a notice for everything else including `--version`, unknown commands, invalid
-  options and command-specific help, and
-  never after an interrupt. `update.Notify` swallows every failure by design — an
-  update check must never break a command.
+- `cli.Run` skips the automatic notice for global help, `update`, `uninstall`,
+  and interrupted commands. other commands still notify on help or usage errors.
+  `update.Notify` swallows failures; the explicit `update` command reports them
+  in `cli` and does not use the cache or session.
 
 ## Version, build, release
 

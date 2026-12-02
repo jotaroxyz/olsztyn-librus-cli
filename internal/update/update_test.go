@@ -78,18 +78,29 @@ func TestLatestVersion(t *testing.T) {
 			t.Fatal("expected an error")
 		}
 	})
+
+	t.Run("missing tag", func(t *testing.T) {
+		stubServer(t, func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, `{}`)
+		})
+		if _, err := latestVersion(context.Background()); err == nil || err.Error() != "github: brak tag_name" {
+			t.Fatalf("latestVersion error = %v, want missing tag error", err)
+		}
+	})
 }
 
-func TestNotifyNewer(t *testing.T) {
+func TestNotifyAcceptsInitialReleaseObject(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	freezeNow(t, at)
 	path := filepath.Join(t.TempDir(), CacheFile)
-	stubServer(t, tagHandler("v1.3.1"))
+	stubServer(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"tag_name":"v1.3.1-rc1"}{}`)
+	})
 
 	var out bytes.Buffer
 	Notify(context.Background(), "1.3.0", &out, path)
 
-	want := "Dostępna jest nowsza wersja librus-cli: 1.3.1 (masz 1.3.0). Pobierz: " +
+	want := "Dostępna jest nowsza wersja librus-cli: 1.3.1-rc1 (masz 1.3.0). Pobierz: " +
 		"https://github.com/jotaroxyz/olsztyn-librus-cli/releases/latest\n"
 	if out.String() != want {
 		t.Fatalf("output = %q, want %q", out.String(), want)
@@ -103,7 +114,7 @@ func TestNotifyNewer(t *testing.T) {
 	if err := json.Unmarshal(data, &c); err != nil {
 		t.Fatal(err)
 	}
-	if c.Latest != "v1.3.1" || !c.CheckedAt.Equal(at) {
+	if c.Latest != "v1.3.1-rc1" || !c.CheckedAt.Equal(at) {
 		t.Fatalf("cache = %+v", c)
 	}
 }
