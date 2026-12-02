@@ -28,6 +28,11 @@ Po instalacji otwórz **nowy** terminal — dopiero wtedy zadziała `librus`.
 | `librus frekwencja` | Pokazuje wszystkie wpisy frekwencji zwrócone przez API, także starsze. |
 | `librus frekwencja --m listopad` | Ogranicza wynik do wybranego miesiąca roku szkolnego klasy. |
 | `librus frekwencja --semestr 1` | Ogranicza wynik do wybranego semestru klasy. |
+| `librus grades` | Pokazuje wszystkie oceny zwrócone przez API z podstawowego wykazu. |
+| `librus average` | Liczy nieoficjalne średnie ważone z ocen cząstkowych według wag kategorii i ustawień oceniania. |
+| `librus timetable [--tomorrow]` | Pokazuje plan na bieżący tydzień (od poniedziałku do niedzieli) lub tylko na jutro (także w weekend), według czasu w Warszawie. |
+| `librus exams` | Pokazuje terminy od dziś (czasu warszawskiego); rozpoznaje sprawdziany i egzaminy po słowach w kategorii lub treści. |
+| `librus homework` | Pokazuje zadania według terminu oddania, bez terminu na końcu. Nie pobiera załączników. |
 | `librus logout` | Usuwa zapisaną sesję. |
 | `librus uninstall` | Usuwa program, wpis PATH i wszystkie dane. |
 
@@ -47,7 +52,7 @@ librus uninstall
 
 **Logowanie.** `librus login` otwiera widoczne okno Edge na stronie logowania. Zaloguj się ręcznie; program nie pyta o hasło i go nie zapisuje. Po wykryciu sesji okno się zamyka, a sesja zostaje zapisana.
 
-**Sesja.** `librus frekwencja` korzysta z zapisanej sesji i nie otwiera przeglądarki. Gdy dostęp do API wygaśnie, polecenie może raz spróbować go odnowić, jeśli sesja w portalu jest nadal aktywna. Odnowiony dostęp jest używany tylko w bieżącym poleceniu. Jeśli nie masz zapisanej sesji lub portal nie odnowi dostępu, uruchom `librus login`.
+**Sesja.** `frekwencja`, `grades`, `average`, `timetable`, `exams` i `homework` korzystają z tej samej zapisanej sesji i nie otwierają przeglądarki. Gdy dostęp do API wygaśnie, polecenie może raz spróbować go odnowić, jeśli sesja w portalu jest nadal aktywna. Odnowiony dostęp jest używany tylko w bieżącym poleceniu. Jeśli nie masz zapisanej sesji lub portal nie odnowi dostępu, uruchom `librus login`.
 
 **Filtry.** Daty roku szkolnego i koniec pierwszego semestru pochodzą z kalendarza klasy zalogowanego ucznia w Librusie. `--m` przyjmuje polskie i angielskie nazwy miesięcy, skróty oraz liczby 1–12. Uwzględnia tylko dni od początku do końca roku szkolnego włącznie. `--semestr 1` obejmuje dni od początku roku szkolnego do końca pierwszego semestru włącznie. `--semestr 2` zaczyna się następnego dnia i trwa do końca roku szkolnego włącznie. Filtry wykluczają się i pomijają wpisy z nieczytelną datą.
 
@@ -79,7 +84,7 @@ Domyślnie: `(obecności + spóźnienia) / (obecności + spóźnienia + nieobecn
 
 ## Aktualizacje
 
-Program sprawdza najwyżej raz na 15 minut, czy jest nowsza wersja, i wypisuje jednolinijkową informację z linkiem do pobrania. `--help` i `uninstall` nie sprawdzają. Brak internetu nic nie psuje: program działa normalnie i nic nie wypisuje.
+Program sprawdza najwyżej raz na 15 minut, czy jest nowsza wersja, i wypisuje jednolinijkową informację z linkiem do pobrania. Pomoc globalna, `uninstall` i przerwane polecenia nie sprawdzają. Pomoc dla konkretnego polecenia i błędne opcje mogą wyświetlić informację o aktualizacji. Brak internetu nic nie psuje: program działa normalnie i nic nie wypisuje.
 
 ## Build
 

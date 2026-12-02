@@ -42,6 +42,7 @@ var ErrUnauthorized = errors.New("sesja wygasła")
 var ErrNoAttendances = errors.New("brak listy frekwencji")
 
 var errMissingCatalog = errors.New("brak listy w katalogu")
+var errMissingTimetable = errors.New("brak planu lekcji")
 
 type AuthError struct {
 	Code string
@@ -238,22 +239,28 @@ func (c *Client) Timetables(ctx context.Context, weekStart string) (Timetable, e
 		if err := json.Unmarshal(body, &res); err != nil {
 			return nil, fmt.Errorf("nieprawidłowa odpowiedź Timetables: %w", err)
 		}
+		if res.Timetable == nil {
+			// a missing timetable must not validate a renewed session.
+			return nil, errMissingTimetable
+		}
 		return res.Timetable, nil
 	})
-	if err == nil && timetable == nil {
-		timetable = Timetable{}
+	if err == errMissingTimetable {
+		return Timetable{}, nil
 	}
 	return timetable, err
 }
 
-func getAPI[T []Attendance | []Lesson | []Subject | Timetable | *string | *SchoolYear](c *Client, ctx context.Context, path string, decode func([]byte) (T, error)) (T, error) {
+// a successful decode after replay validates the renewed session.
+func getAPI[T any](c *Client, ctx context.Context, path string, decode func([]byte) (T, error)) (T, error) {
+	var zero T
 	resp, target, err := c.send(ctx, path, false)
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
 	body, err := readResponse(resp, path)
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, ctxErr
+		return zero, ctxErr
 	}
 	if err == nil {
 		return decode(body)
@@ -262,11 +269,11 @@ func getAPI[T []Attendance | []Lesson | []Subject | Timetable | *string | *Schoo
 	if !c.canRenew || !expired || auth.Code != "TokenIsExpired" ||
 		resp.Request == nil || !sameOrigin(target, resp.Request.URL) ||
 		!strings.HasPrefix(resp.Request.URL.EscapedPath(), gatewayPrefix) || !strings.HasPrefix(target.EscapedPath(), gatewayPrefix) {
-		return nil, err
+		return zero, err
 	}
 	old := c.savedOAuth(target.Hostname())
 	if old == "" {
-		return nil, err
+		return zero, err
 	}
 	c.canRenew = false
 	if renewed := c.renew(ctx, target, old); renewed != nil && ctx.Err() == nil {
@@ -274,17 +281,16 @@ func getAPI[T []Attendance | []Lesson | []Subject | Timetable | *string | *Schoo
 		trial.renewed = renewed
 		if body, retryErr := trial.get(ctx, path, true); retryErr == nil {
 			value, retryErr := decode(body)
-			// missing data is allowed on normal reads, not on replay.
-			if ctx.Err() == nil && retryErr == nil && value != nil {
+			if ctx.Err() == nil && retryErr == nil {
 				c.renewed = renewed
 				return value, nil
 			}
 		}
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, ctxErr
+		return zero, ctxErr
 	}
-	return nil, err
+	return zero, err
 }
 
 func (c *Client) get(ctx context.Context, path string, direct bool) ([]byte, error) {

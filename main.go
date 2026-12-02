@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"time"
 
 	"librus/internal/browser"
 	"librus/internal/cli"
@@ -27,6 +28,7 @@ func main() {
 		Store:     session.DefaultStore(),
 		Login:     browser.Login,
 		NewClient: librus.NewCommandClient,
+		Now:       time.Now,
 		Uninstall: uninstall.Run,
 		NotifyUpdate: func(ctx context.Context, w io.Writer) {
 			update.Notify(ctx, version.Version, w, update.DefaultCachePath())

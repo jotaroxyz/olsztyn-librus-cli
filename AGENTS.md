@@ -134,9 +134,18 @@ instead of being saved.
   not as a user problem.
 - `Deps` is the test seam; `main.go` is wiring only. If you need a new external
   effect in `cli`, add it to `Deps` and wire it in `main`.
+- Attendance and the school reads (`grades`, `average`, `timetable`, `exams`,
+  `homework`) share session loading, client setup, status and render-error handling.
+  Parse arguments before touching those dependencies; invalid options and command
+  help never call the school API. Keep the new reads in the `runSchool` switch.
+- Only `timetable` and `exams` read `Deps.Now`. Convert to `Europe/Warsaw` using
+  embedded `time/tzdata`; never fall back to host time. Pass Warsaw today to
+  `Exams` and weekly `Schedule` (Monday–Sunday). For `--tomorrow`, use `AddDate`
+  and pass the exact date to `Schedule` in single-day mode, even on weekends.
 - Cancellation returns `cli.ExitInterrupted` (130). Never write the literal.
 - The update notice is decided in `cli.Run`: no notice for `help` or `uninstall`,
-  a notice for everything else including `--version` and unknown commands, and
+  a notice for everything else including `--version`, unknown commands, invalid
+  options and command-specific help, and
   never after an interrupt. `update.Notify` swallows every failure by design — an
   update check must never break a command.
 
@@ -193,8 +202,8 @@ not commit CRLF Go files.
 
 ## Recipes
 
-**Add a command.** A case in `cli.dispatch`, a `run<Name>` that uses
-`commandFlags`/`parseFlags`, a `<name>Usage` function, a line in `usage()`, a row
+**Add a command.** A case in `cli.dispatch`, a handler using
+`commandFlags`/`parseFlags`, command help, a line in `usage()`, a row
 in the `README.md` table, tests, and a decision about the update notice in
 `cli.Run`.
 

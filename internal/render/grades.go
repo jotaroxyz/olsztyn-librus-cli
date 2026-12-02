@@ -1,0 +1,53 @@
+package render
+
+import (
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+
+	"librus/internal/librus"
+)
+
+func Grades(w io.Writer, rows []librus.GradeRow) error {
+	var b strings.Builder
+	b.WriteString("Lista ocen\n\n")
+	if len(rows) == 0 {
+		b.WriteString("Brak ocen.\n")
+	}
+	for _, row := range rows {
+		date := schoolText(row.Date)
+		if date == "" {
+			date = "—"
+		}
+		fmt.Fprintf(&b, "%s · %s · %s\n", date, gradeSubject(row.Name, row.SubjectID), schoolText(row.Value))
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+func Averages(w io.Writer, rows []librus.SubjectAverage) error {
+	var b strings.Builder
+	b.WriteString("Średnie ważone z przedmiotów\n\n")
+	if len(rows) == 0 {
+		b.WriteString("Brak ocen do obliczenia średnich.\n")
+	} else {
+		for _, row := range rows {
+			value := strconv.FormatFloat(row.Average, 'f', 2, 64)
+			fmt.Fprintf(&b, "%s: %s\n", gradeSubject(row.Name, row.SubjectID), strings.Replace(value, ".", ",", 1))
+		}
+		b.WriteString("\nWyniki obliczone z ocen zwróconych przez API; nie są oficjalnymi średnimi szkoły.\n")
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+func gradeSubject(name string, id librus.FlexID) string {
+	if name = schoolText(name); name != "" {
+		return name
+	}
+	if label := schoolText(string(id)); label != "" {
+		return "Nieznany przedmiot (" + label + ")"
+	}
+	return "Nieznany przedmiot"
+}

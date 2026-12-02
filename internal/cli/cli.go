@@ -28,6 +28,7 @@ type Deps struct {
 	Store        *session.Store
 	Login        func(context.Context) (*session.State, error)
 	NewClient    func(*session.State) *librus.Client
+	Now          func() time.Time
 	Uninstall    func(context.Context, *session.Store) error
 	NotifyUpdate func(context.Context, io.Writer)
 	Stdin        io.Reader
@@ -70,6 +71,8 @@ func dispatch(ctx context.Context, command string, rest []string, deps Deps, out
 		return runLogout(deps, rest, out, errOut)
 	case "frekwencja":
 		return runFrekwencja(ctx, deps, rest, out, errOut)
+	case "grades", "average", "timetable", "exams", "homework":
+		return runSchool(ctx, command, deps, rest, out, errOut)
 	case "uninstall":
 		return runUninstall(ctx, deps, rest, out, errOut)
 	default:
@@ -134,19 +137,10 @@ func runFrekwencja(ctx context.Context, deps Deps, args []string, out, errOut io
 	if err != nil {
 		return fail(errOut, err.Error(), frekwencjaUsage)
 	}
-	if deps.Store == nil {
-		return missingDependency(errOut, "sesja")
+	client, code := schoolClient(ctx, deps, errOut)
+	if code != 0 {
+		return code
 	}
-	state, err := loadSession(deps)
-	if err != nil {
-		return reportSessionError(errOut, err)
-	}
-	if deps.NewClient == nil {
-		return missingDependency(errOut, "klient API")
-	}
-
-	client := deps.NewClient(state)
-	fmt.Fprintln(errOut, "Pobieranie danych…")
 	var year *librus.SchoolYear
 	if f.month != 0 || f.semester != 0 {
 		year, err = client.SchoolYear(ctx)
@@ -183,11 +177,7 @@ func runFrekwencja(ctx context.Context, deps Deps, args []string, out, errOut io
 		return reportError(errOut, err)
 	}
 
-	if err := render.Render(out, report, f.scope, colorEnabled(out)); err != nil {
-		fmt.Fprintln(errOut, "Błąd wyświetlania:", err)
-		return 1
-	}
-	return 0
+	return reportRenderError(errOut, render.Render(out, report, f.scope, colorEnabled(out)))
 }
 
 func runUninstall(ctx context.Context, deps Deps, args []string, out, errOut io.Writer) int {
@@ -299,6 +289,8 @@ func reportError(errOut io.Writer, err error) int {
 		return ExitInterrupted
 	case errors.Is(err, librus.ErrUnauthorized):
 		fmt.Fprintln(errOut, "Sesja wygasła. Uruchom: librus login.")
+	case errors.Is(err, librus.ErrGradingSystem):
+		fmt.Fprintln(errOut, "Brak wiarygodnych ustawień oceniania potrzebnych do obliczenia średniej.")
 	case errors.Is(err, librus.ErrNoAttendances):
 		fmt.Fprintln(errOut, "Brak danych frekwencji. Uruchom: librus login.")
 	case errors.Is(err, librus.ErrSchoolCalendar):
@@ -354,6 +346,11 @@ Polecenia:
   login        Zaloguj się przez przeglądarkę i zapisz sesję
   logout       Usuń zapisaną sesję
   frekwencja   Pokaż frekwencję
+  grades       Pokaż oceny
+  average      Pokaż nieoficjalne średnie ważone
+  timetable    Pokaż plan tygodnia (z --tomorrow: tylko jutro)
+  exams        Pokaż nadchodzące sprawdziany i egzaminy
+  homework     Pokaż zadania domowe według terminu oddania
   uninstall    Usuń program i wszystkie dane
   help         Pokaż tę pomoc
 
