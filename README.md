@@ -25,9 +25,9 @@ Po instalacji otwórz **nowy** terminal — dopiero wtedy zadziała `librus`.
 | Polecenie | Działanie |
 | --- | --- |
 | `librus login` | Otwiera Edge na stronie logowania i zapisuje sesję. |
-| `librus frekwencja` | Pokazuje frekwencję z zapisanej sesji. |
-| `librus frekwencja --m listopad` | Ogranicza wynik do wybranego miesiąca. |
-| `librus frekwencja --semestr 1` | Ogranicza wynik do wybranego semestru. |
+| `librus frekwencja` | Pokazuje wszystkie wpisy frekwencji zwrócone przez API, także starsze. |
+| `librus frekwencja --m listopad` | Ogranicza wynik do wybranego miesiąca roku szkolnego klasy. |
+| `librus frekwencja --semestr 1` | Ogranicza wynik do wybranego semestru klasy. |
 | `librus logout` | Usuwa zapisaną sesję. |
 | `librus uninstall` | Usuwa program, wpis PATH i wszystkie dane. |
 
@@ -49,9 +49,7 @@ librus uninstall
 
 **Sesja.** `librus frekwencja` korzysta z zapisanej sesji i nie otwiera przeglądarki. Gdy dostęp do API wygaśnie, polecenie może raz spróbować go odnowić, jeśli sesja w portalu jest nadal aktywna. Odnowiony dostęp jest używany tylko w bieżącym poleceniu. Jeśli nie masz zapisanej sesji lub portal nie odnowi dostępu, uruchom `librus login`.
 
-**Miesiące.** `--m` przyjmuje polskie i angielskie nazwy miesięcy, skróty oraz liczby 1–12.
-
-**Semestry.** `--semestr 1` oznacza wrzesień–styczeń, `--semestr 2` luty–czerwiec. Lipiec i sierpień nie należą do żadnego semestru. `--m` i `--semestr` wykluczają się.
+**Filtry.** Daty roku szkolnego i koniec pierwszego semestru pochodzą z kalendarza klasy zalogowanego ucznia w Librusie. `--m` przyjmuje polskie i angielskie nazwy miesięcy, skróty oraz liczby 1–12. Uwzględnia tylko dni od początku do końca roku szkolnego włącznie. `--semestr 1` obejmuje dni od początku roku szkolnego do końca pierwszego semestru włącznie. `--semestr 2` zaczyna się następnego dnia i trwa do końca roku szkolnego włącznie. Filtry wykluczają się i pomijają wpisy z nieczytelną datą.
 
 **Deinstalacja.** `librus uninstall` usuwa program, wpis PATH i wszystkie dane: sesję, pamięć podręczną aktualizacji oraz starą sesję z `%LOCALAPPDATA%\frekwencja`. Domyślnie pyta o potwierdzenie; `--yes` pomija pytanie. Deinstalator uruchamia się po zakończeniu polecenia i może potrwać kilka sekund.
 
@@ -73,7 +71,7 @@ Przy pierwszym uruchomieniu stara sesja z `%LOCALAPPDATA%\frekwencja\session.jso
 
 ## Dane
 
-Wynik powstaje z wpisów API Librusa, nie z oficjalnych statystyk szkoły. API może nie obejmować wszystkich zrealizowanych zajęć, więc procent nie jest oficjalny. Brak wpisu nie jest liczony jako obecność.
+Wynik powstaje z wpisów zwróconych przez API frekwencji Librusa. Nawet bez filtra API może nie zwrócić pełnej historii ani wpisów ze wszystkich zrealizowanych zajęć. Program nie uzupełnia braków planem lekcji: brak wpisu nie jest liczony jako obecność. Procent nie jest oficjalną statystyką szkoły.
 
 Domyślnie: `(obecności + spóźnienia) / (obecności + spóźnienia + nieobecności U i NU)`. Zwolnienia są poza procentem.
 

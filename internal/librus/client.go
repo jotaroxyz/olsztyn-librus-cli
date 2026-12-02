@@ -212,7 +212,7 @@ func (c *Client) Timetables(ctx context.Context, weekStart string) (Timetable, e
 	return timetable, err
 }
 
-func getAPI[T []Attendance | Timetable](c *Client, ctx context.Context, path string, decode func([]byte) (T, error)) (T, error) {
+func getAPI[T []Attendance | Timetable | *string | *SchoolYear](c *Client, ctx context.Context, path string, decode func([]byte) (T, error)) (T, error) {
 	resp, target, err := c.send(ctx, path, false)
 	if err != nil {
 		return nil, err
@@ -241,7 +241,7 @@ func getAPI[T []Attendance | Timetable](c *Client, ctx context.Context, path str
 		if body, retryErr := trial.get(ctx, path, true); retryErr == nil {
 			value, retryErr := decode(body)
 			// missing data is allowed on normal reads, not on replay.
-			if retryErr == nil && value != nil && ctx.Err() == nil {
+			if ctx.Err() == nil && retryErr == nil && value != nil {
 				c.renewed = renewed
 				return value, nil
 			}

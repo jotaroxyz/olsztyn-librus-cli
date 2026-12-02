@@ -70,24 +70,6 @@ func parseDate(s string) (time.Time, bool) {
 	return day, err == nil
 }
 
-// filterBy keeps records whose date parses and satisfies keep. Unparseable dates are dropped.
-func filterBy(records []Attendance, keep func(time.Month) bool) []Attendance {
-	out := make([]Attendance, 0, len(records))
-	for _, record := range records {
-		day, ok := parseDate(record.Date)
-		if !ok || !keep(day.Month()) {
-			continue
-		}
-		out = append(out, record)
-	}
-	return out
-}
-
-// FilterMonth keeps records from the given month, in any year.
-func FilterMonth(records []Attendance, month time.Month) []Attendance {
-	return filterBy(records, func(m time.Month) bool { return m == month })
-}
-
 var monthNamesPL = [...]string{
 	time.January:   "styczeń",
 	time.February:  "luty",

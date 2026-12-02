@@ -84,6 +84,12 @@ instead of being saved.
 - Attendance type ids map in `librus.kindOf`: `100` present, `2` late, `3`
   excused (`U`), `1` absent (`NU`), `4` exempt (`ZW`). An unmapped id counts as
   unknown and is excluded from the percentage.
+- unfiltered attendance uses all explicit records from `Attendances?showPresences=true`,
+  without a calendar lookup. filters use the signed-in student's class (`Me` →
+  numeric `Class.Id` → `Classes/{id}`) and its inclusive school-year bounds.
+  semester 1 includes the cutoff; semester 2 starts the next day. do not use the
+  clock, follow JSON `Url` fields, or infer attendance from `Realizations`.
+  only retained records drive names enrichment.
 - `parseDate` is the only date parser; dates are never guessed. Unparseable dates
   are skipped by the month/semester filters and by the date-range line, but an
   unfiltered report still counts those records in the totals.
@@ -120,8 +126,7 @@ instead of being saved.
   and their wording.
 - Failures are mapped in one place each: `cli.reportError` for fetch/collect,
   `cli.reportSessionError` for the session. Add a case there when you add a
-  sentinel. `session.ErrNoSession`, `ErrSessionCorrupt`, `ErrSessionVersion` and
-  `librus.ErrUnauthorized`, `ErrNoAttendances` are the current set.
+  sentinel.
 - A missing dependency is a wiring bug and reports through `missingDependency`,
   not as a user problem.
 - `Deps` is the test seam; `main.go` is wiring only. If you need a new external

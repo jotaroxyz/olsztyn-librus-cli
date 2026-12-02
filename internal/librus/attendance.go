@@ -146,6 +146,10 @@ func Collect(ctx context.Context, fetcher Fetcher, records []Attendance, delay t
 // resolveNames names every lesson id, first from the user page, then week by
 // week from the timetable until no id is left unnamed.
 func resolveNames(ctx context.Context, fetcher Fetcher, records []Attendance, delay time.Duration) (map[string]string, map[string]bool, []Warning, error) {
+	if len(records) == 0 {
+		return nil, nil, nil, ctx.Err()
+	}
+
 	names := map[string]string{}
 	conflicts := map[string]bool{}
 	warnings := []Warning{}

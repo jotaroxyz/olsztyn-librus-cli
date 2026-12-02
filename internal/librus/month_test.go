@@ -74,33 +74,6 @@ func TestParseMonth(t *testing.T) {
 	}
 }
 
-func TestFilterMonth(t *testing.T) {
-	records := []Attendance{
-		record("1", "2026-11-02", "1", "100", "10"),
-		record("2", "2026-11-20", "2", "100", "10"),
-		record("3", "2025-11-20", "3", "100", "10"),
-		record("4", "2026-12-01", "4", "100", "10"),
-		record("5", "not-a-date", "5", "100", "10"),
-	}
-
-	byMonth := FilterMonth(records, time.November)
-	if len(byMonth) != 3 {
-		t.Errorf("november = %d records, want 3", len(byMonth))
-	}
-	if byMonth == nil {
-		t.Error("FilterMonth returned nil")
-	}
-	for _, got := range byMonth {
-		if got.Date[:7] != "2026-11" && got.Date[:7] != "2025-11" {
-			t.Errorf("unexpected record %s", got.Date)
-		}
-	}
-
-	if got := FilterMonth(nil, time.November); got == nil || len(got) != 0 {
-		t.Errorf("nil input = %v, want empty non-nil", got)
-	}
-}
-
 func TestMonthNames(t *testing.T) {
 	if got := MonthNamePL(time.November); got != "listopad" {
 		t.Errorf("MonthNamePL = %q", got)

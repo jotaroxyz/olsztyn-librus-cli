@@ -175,63 +175,6 @@ func TestUnexpectedArgument(t *testing.T) {
 	}
 }
 
-// attendanceServer serves one attendance record with its lesson names.
-func attendanceServer(t *testing.T) Deps {
-	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.HasPrefix(r.URL.Path, "/gateway/api/2.0/Attendances"):
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"Attendances":[{"Id":1,"Date":"2026-11-03","LessonNo":1,"Type":{"Id":100},"Lesson":{"Id":10}}]}`))
-		case r.URL.Path == "/przegladaj_nb/uczen":
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write([]byte(`<a class="ocena" title="Lekcja: Biologia Temat zajęć: Komórki" onclick="przegladaj_nb/szczegoly/1">x</a>`))
-		case strings.HasPrefix(r.URL.Path, "/gateway/api/2.0/Timetables"):
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"Timetable":{}}`))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(server.Close)
-
-	store := testStore(t)
-	saveTestState(t, store)
-	deps := Deps{
-		Store: store,
-		NewClient: func(*session.State) *librus.Client {
-			return &librus.Client{
-				BaseURL:   server.URL,
-				UserAgent: "test",
-				HTTP:      server.Client(),
-			}
-		},
-	}
-	return deps
-}
-
-func TestFrekwencjaEndToEnd(t *testing.T) {
-	deps := attendanceServer(t)
-
-	for _, tc := range []struct {
-		args  []string
-		scope string
-	}{
-		{[]string{"frekwencja", "--m", "listopad"}, "Frekwencja — listopad"},
-		{[]string{"frekwencja", "--semestr", "1"}, "Frekwencja — semestr 1"},
-	} {
-		code, out, errOut := runCLI(t, tc.args, deps)
-		if code != 0 {
-			t.Fatalf("args=%v code=%d err=%q", tc.args, code, errOut)
-		}
-		for _, want := range []string{tc.scope, "Biologia", "100,0%", "Ogółem"} {
-			if !strings.Contains(out, want) {
-				t.Fatalf("args=%v output missing %q:\n%s", tc.args, want, out)
-			}
-		}
-	}
-}
-
 func TestFrekwencjaTimetableRenewal(t *testing.T) {
 	for _, tc := range []struct {
 		name, retryBody string
@@ -357,7 +300,10 @@ func TestHelpDoesNotNotifyUpdate(t *testing.T) {
 }
 
 func TestFrekwencjaNotifiesUpdate(t *testing.T) {
-	deps := attendanceServer(t)
+	deps := frekwencjaServer(t,
+		attendanceGET{path: attendancesURI, body: oneAttendance},
+		attendanceGET{path: userPageURI, body: namedAttendance},
+	)
 	var notified []string
 	deps.NotifyUpdate = func(_ context.Context, w io.Writer) {
 		notified = append(notified, "called")
