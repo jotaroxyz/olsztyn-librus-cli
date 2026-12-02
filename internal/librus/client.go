@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"strings"
 	"time"
+
+	"golang.org/x/net/publicsuffix"
 
 	"librus/internal/session"
 )
@@ -20,9 +23,13 @@ const (
 
 	DefaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0"
 
-	attendancesPath = "/gateway/api/2.0/Attendances?showPresences=true"
+	gatewayPrefix   = "/gateway/api/2.0/"
+	attendancesPath = gatewayPrefix + "Attendances?showPresences=true"
 	userPagePath    = "/przegladaj_nb/uczen"
-	timetablesPath  = "/gateway/api/2.0/Timetables?weekStart="
+	timetablesPath  = gatewayPrefix + "Timetables?weekStart="
+	noticesPath     = "/ogloszenia"
+	oauthCookie     = "oauth_token"
+	portalCookie    = "DZIENNIKSID"
 
 	httpTimeout     = 30 * time.Second
 	maxResponseSize = 10 << 20
@@ -107,6 +114,10 @@ func (t *Timetable) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
+	if raw == nil {
+		*t = nil
+		return nil
+	}
 	out := make(Timetable, len(raw))
 	for key, value := range raw {
 		var matrix [][]Entry
@@ -135,6 +146,15 @@ type Client struct {
 	UserAgent string
 	Cookies   []session.Cookie
 	HTTP      *http.Client
+
+	command  bool
+	canRenew bool
+	renewed  *renewedSession
+}
+
+type renewedSession struct {
+	origin *url.URL
+	jar    *cookiejar.Jar
 }
 
 func NewClient(state *session.State) *Client {
@@ -152,47 +172,98 @@ func NewClient(state *session.State) *Client {
 	return c
 }
 
+// NewCommandClient allows one renewal attempt; login polling uses NewClient.
+func NewCommandClient(state *session.State) *Client {
+	c := NewClient(state)
+	c.command = true
+	c.canRenew = true
+	return c
+}
+
 func (c *Client) Attendances(ctx context.Context) ([]Attendance, error) {
-	body, err := c.get(ctx, attendancesPath)
-	if err != nil {
-		return nil, err
-	}
-	var res AttendancesResponse
-	if err := json.Unmarshal(body, &res); err != nil {
-		return nil, fmt.Errorf("nieprawidłowa odpowiedź Attendances: %w", err)
-	}
-	if res.Attendances == nil {
-		return nil, ErrNoAttendances
-	}
-	return res.Attendances, nil
+	return getAPI(c, ctx, attendancesPath, func(body []byte) ([]Attendance, error) {
+		var res AttendancesResponse
+		if err := json.Unmarshal(body, &res); err != nil {
+			return nil, fmt.Errorf("nieprawidłowa odpowiedź Attendances: %w", err)
+		}
+		if res.Attendances == nil {
+			return nil, ErrNoAttendances
+		}
+		return res.Attendances, nil
+	})
 }
 
 func (c *Client) UserPage(ctx context.Context) (string, error) {
-	body, err := c.get(ctx, userPagePath)
-	if err != nil {
-		return "", err
-	}
-	return string(body), nil
+	body, err := c.get(ctx, userPagePath, false)
+	return string(body), err
 }
 
 func (c *Client) Timetables(ctx context.Context, weekStart string) (Timetable, error) {
-	body, err := c.get(ctx, timetablesPath+url.QueryEscape(weekStart))
+	timetable, err := getAPI(c, ctx, timetablesPath+url.QueryEscape(weekStart), func(body []byte) (Timetable, error) {
+		var res TimetablesResponse
+		if err := json.Unmarshal(body, &res); err != nil {
+			return nil, fmt.Errorf("nieprawidłowa odpowiedź Timetables: %w", err)
+		}
+		return res.Timetable, nil
+	})
+	if err == nil && timetable == nil {
+		timetable = Timetable{}
+	}
+	return timetable, err
+}
+
+func getAPI[T []Attendance | Timetable](c *Client, ctx context.Context, path string, decode func([]byte) (T, error)) (T, error) {
+	resp, target, err := c.send(ctx, path, false)
 	if err != nil {
 		return nil, err
 	}
-	var res TimetablesResponse
-	if err := json.Unmarshal(body, &res); err != nil {
-		return nil, fmt.Errorf("nieprawidłowa odpowiedź Timetables: %w", err)
+	body, err := readResponse(resp, path)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
 	}
-	if res.Timetable == nil {
-		res.Timetable = Timetable{}
+	if err == nil {
+		return decode(body)
 	}
-	return res.Timetable, nil
+	auth, expired := err.(*AuthError)
+	if !c.canRenew || !expired || auth.Code != "TokenIsExpired" ||
+		resp.Request == nil || !sameOrigin(target, resp.Request.URL) ||
+		!strings.HasPrefix(resp.Request.URL.EscapedPath(), gatewayPrefix) || !strings.HasPrefix(target.EscapedPath(), gatewayPrefix) {
+		return nil, err
+	}
+	old := c.savedOAuth(target.Hostname())
+	if old == "" {
+		return nil, err
+	}
+	c.canRenew = false
+	if renewed := c.renew(ctx, target, old); renewed != nil && ctx.Err() == nil {
+		trial := *c
+		trial.renewed = renewed
+		if body, retryErr := trial.get(ctx, path, true); retryErr == nil {
+			value, retryErr := decode(body)
+			// missing data is allowed on normal reads, not on replay.
+			if retryErr == nil && value != nil && ctx.Err() == nil {
+				c.renewed = renewed
+				return value, nil
+			}
+		}
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	return nil, err
 }
 
-func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
+func (c *Client) get(ctx context.Context, path string, direct bool) ([]byte, error) {
+	resp, _, err := c.send(ctx, path, direct)
+	if err != nil {
+		return nil, err
+	}
+	return readResponse(resp, path)
+}
+
+func (c *Client) send(ctx context.Context, path string, direct bool) (*http.Response, *url.URL, error) {
 	if !strings.HasPrefix(path, "/") {
-		return nil, fmt.Errorf("nieprawidłowa ścieżka: %s", path)
+		return nil, nil, fmt.Errorf("nieprawidłowa ścieżka: %s", path)
 	}
 	base := c.BaseURL
 	if base == "" {
@@ -200,31 +271,70 @@ func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
 	}
 	origin, err := url.Parse(base)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	client := c.HTTP
-	if client == nil {
-		client = &http.Client{Timeout: httpTimeout}
+	requestURL := strings.TrimRight(base, "/") + path
+	accept := "application/json, text/plain, */*"
+	if path == noticesPath {
+		requestURL = (&url.URL{Scheme: origin.Scheme, Host: origin.Host, Path: path}).String()
+		accept = "text/html"
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ua := c.UserAgent
 	if ua == "" {
 		ua = DefaultUserAgent
 	}
 	req.Header.Set("User-Agent", ua)
-	req.Header.Set("Accept", "application/json, text/plain, */*")
+	req.Header.Set("Accept", accept)
 	req.Header.Set("Accept-Language", "pl-PL,pl;q=0.9,en;q=0.8")
 	req.Header.Set("Referer", origin.Scheme+"://"+origin.Host+"/")
-	if header := c.cookieHeader(origin.Hostname()); header != "" {
+	skipOAuth := c.renewed != nil && sameOrigin(c.renewed.origin, req.URL)
+	if header := c.cookieHeader(origin.Hostname(), skipOAuth); header != "" {
 		req.Header.Set("Cookie", header)
 	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
+	if skipOAuth && strings.HasPrefix(req.URL.EscapedPath(), gatewayPrefix) {
+		for _, cookie := range c.renewed.jar.Cookies(req.URL) {
+			req.AddCookie(cookie)
+			direct = true
+		}
 	}
+	client := c.HTTP
+	if client == nil {
+		client = &http.Client{Timeout: httpTimeout}
+	}
+	target := *req.URL
+	if direct || c.command {
+		clone := *client
+		if direct {
+			clone.Jar = nil
+		}
+		checkRedirect := client.CheckRedirect
+		clone.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+			if direct || !sameOrigin(&target, next.URL) {
+				return http.ErrUseLastResponse
+			}
+			if checkRedirect != nil {
+				if err := checkRedirect(next, via); err != nil {
+					return err
+				}
+				if !sameOrigin(&target, next.URL) {
+					return http.ErrUseLastResponse
+				}
+			} else if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			return nil
+		}
+		client = &clone
+	}
+	resp, err := client.Do(req)
+	return resp, &target, err
+}
+
+func readResponse(resp *http.Response, path string) ([]byte, error) {
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
 	if err != nil {
@@ -239,16 +349,73 @@ func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
 	return body, nil
 }
 
-func (c *Client) cookieHeader(host string) string {
+func (c *Client) cookieHeader(host string, skipOAuth bool) string {
 	host = strings.ToLower(host)
 	parts := make([]string, 0, len(c.Cookies))
 	for _, cookie := range c.Cookies {
-		if cookie.Name == "" || !domainMatch(cookie.Domain, host) {
+		if cookie.Name == "" || !domainMatch(cookie.Domain, host) || skipOAuth && cookie.Name == oauthCookie {
 			continue
 		}
 		parts = append(parts, cookie.Name+"="+cookie.Value)
 	}
 	return strings.Join(parts, "; ")
+}
+
+func (c *Client) savedOAuth(host string) string {
+	cookies, err := http.ParseCookie(c.cookieHeader(host, false))
+	if err != nil {
+		return ""
+	}
+	var token string
+	var hasPortalCookie bool
+	for _, cookie := range cookies {
+		switch cookie.Name {
+		case oauthCookie:
+			if token != "" || cookie.Value == "" {
+				return ""
+			}
+			token = cookie.Value
+		case portalCookie:
+			hasPortalCookie = hasPortalCookie || cookie.Value != ""
+		}
+	}
+	if !hasPortalCookie {
+		return ""
+	}
+	return token
+}
+
+func (c *Client) renew(ctx context.Context, apiURL *url.URL, old string) *renewedSession {
+	resp, notices, err := c.send(ctx, noticesPath, true)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	var replacement *http.Cookie
+	for _, cookie := range resp.Cookies() {
+		if cookie.Name == oauthCookie {
+			if replacement != nil {
+				return nil
+			}
+			replacement = cookie
+		}
+	}
+	if replacement == nil || replacement.Value == "" || replacement.Value == old || replacement.Valid() != nil {
+		return nil
+	}
+	jar, _ := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List})
+	jar.SetCookies(notices, []*http.Cookie{replacement})
+	if len(jar.Cookies(apiURL)) == 0 {
+		return nil
+	}
+	return &renewedSession{origin: apiURL, jar: jar}
+}
+
+func sameOrigin(u, v *url.URL) bool {
+	return v != nil && u.Scheme == v.Scheme && strings.EqualFold(u.Host, v.Host)
 }
 
 func domainMatch(domain, host string) bool {

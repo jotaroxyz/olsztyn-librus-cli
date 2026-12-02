@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"librus/internal/librus"
@@ -228,6 +229,79 @@ func TestFrekwencjaEndToEnd(t *testing.T) {
 				t.Fatalf("args=%v output missing %q:\n%s", tc.args, want, out)
 			}
 		}
+	}
+}
+
+func TestFrekwencjaTimetableRenewal(t *testing.T) {
+	for _, tc := range []struct {
+		name, retryBody string
+		wantSuccess     bool
+	}{
+		{"null timetable", `{"Timetable":null}`, false},
+		{"valid", `{"Timetable":{"Monday":[{"Lesson":{"Id":10},"Subject":{"Name":"Biologia"}}]}}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := testStore(t)
+			state := session.NewState("test", []session.Cookie{
+				{Name: "DZIENNIKSID", Value: "test-portal", Domain: "127.0.0.1"},
+				{Name: "oauth_token", Value: "old", Domain: "127.0.0.1"},
+			})
+			if err := store.Save(state); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(store.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var timetables atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.RequestURI() {
+				case "/gateway/api/2.0/Attendances?showPresences=true":
+					_, _ = io.WriteString(w, `{"Attendances":[{"Id":1,"Date":"2026-11-03","LessonNo":1,"Type":{"Id":100},"Lesson":{"Id":10}}]}`)
+				case "/przegladaj_nb/uczen":
+					_, _ = io.WriteString(w, "<html></html>")
+				case "/gateway/api/2.0/Timetables?weekStart=2026-11-02":
+					if timetables.Add(1) == 1 {
+						w.WriteHeader(http.StatusUnauthorized)
+						_, _ = io.WriteString(w, `{"Code":"TokenIsExpired"}`)
+						return
+					}
+					if cookies := r.CookiesNamed("oauth_token"); len(cookies) != 1 || cookies[0].Value != "fresh" {
+						t.Error("timetable replay did not use the renewed cookie")
+					}
+					_, _ = io.WriteString(w, tc.retryBody)
+				case "/ogloszenia":
+					w.Header().Set("Set-Cookie", "oauth_token=fresh; Path=/gateway")
+				default:
+					t.Errorf("unexpected request: %s", r.URL.RequestURI())
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			deps := Deps{Store: store, NewClient: func(state *session.State) *librus.Client {
+				client := librus.NewCommandClient(state)
+				client.BaseURL, client.HTTP = server.URL, server.Client()
+				return client
+			}}
+			code, out, errOut := runCLI(t, []string{"frekwencja"}, deps)
+			if tc.wantSuccess {
+				if code != 0 || !strings.Contains(out, "Biologia") || strings.Contains(errOut, "librus login") {
+					t.Errorf("code=%d out=%q err=%q; want report using the timetable", code, out, errOut)
+				}
+			} else if code != 1 || out != "" || !strings.Contains(errOut, "Sesja wygasła. Uruchom: librus login.") {
+				t.Errorf("code=%d out=%q err=%q; want relogin and no report", code, out, errOut)
+			}
+			if timetables.Load() != 2 {
+				t.Errorf("timetable requests = %d, want 2", timetables.Load())
+			}
+			after, err := os.ReadFile(store.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(before, after) {
+				t.Error("command rewrote the sealed session")
+			}
+		})
 	}
 }
 

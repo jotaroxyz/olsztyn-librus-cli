@@ -26,7 +26,7 @@ func main() {
 	deps := cli.Deps{
 		Store:     session.DefaultStore(),
 		Login:     browser.Login,
-		NewClient: librus.NewClient,
+		NewClient: librus.NewCommandClient,
 		Uninstall: uninstall.Run,
 		NotifyUpdate: func(ctx context.Context, w io.Writer) {
 			update.Notify(ctx, version.Version, w, update.DefaultCachePath())

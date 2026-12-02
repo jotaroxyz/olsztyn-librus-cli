@@ -47,7 +47,7 @@ librus uninstall
 
 **Logowanie.** `librus login` otwiera widoczne okno Edge na stronie logowania. Zaloguj się ręcznie; program nie pyta o hasło i go nie zapisuje. Po wykryciu sesji okno się zamyka, a sesja zostaje zapisana.
 
-**Sesja.** Pozostałe polecenia wymagają zapisanej sesji. Jeśli jej nie ma albo wygasła, program powie: `Uruchom: librus login`. `librus frekwencja` nigdy nie otwiera przeglądarki sam.
+**Sesja.** `librus frekwencja` korzysta z zapisanej sesji i nie otwiera przeglądarki. Gdy dostęp do API wygaśnie, polecenie może raz spróbować go odnowić, jeśli sesja w portalu jest nadal aktywna. Odnowiony dostęp jest używany tylko w bieżącym poleceniu. Jeśli nie masz zapisanej sesji lub portal nie odnowi dostępu, uruchom `librus login`.
 
 **Miesiące.** `--m` przyjmuje polskie i angielskie nazwy miesięcy, skróty oraz liczby 1–12.
 

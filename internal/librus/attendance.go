@@ -177,6 +177,9 @@ func resolveNames(ctx context.Context, fetcher Fetcher, records []Attendance, de
 	}
 
 	page, err := fetcher.UserPage(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, nil, nil, err
+	}
 	if err != nil {
 		if errors.Is(err, ErrUnauthorized) {
 			return nil, nil, nil, err
@@ -193,6 +196,9 @@ func resolveNames(ctx context.Context, fetcher Fetcher, records []Attendance, de
 	if len(pending) > 0 {
 		for _, week := range weekStarts(records) {
 			timetable, err := fetcher.Timetables(ctx, week)
+			if err := ctx.Err(); err != nil {
+				return nil, nil, nil, err
+			}
 			if err != nil {
 				if errors.Is(err, ErrUnauthorized) {
 					return nil, nil, nil, err
