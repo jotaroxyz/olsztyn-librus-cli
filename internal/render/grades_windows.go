@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 	"unsafe"
 
@@ -85,7 +86,12 @@ func GradesView(ctx context.Context, in io.Reader, out io.Writer, rows []librus.
 
 	view := newGradesView(rows, averages, averagesAvailable)
 	results := make(chan gradeDetailsResult, 1)
-	loading := -1
+	var active *gradeDetailsLoader
+	defer func() {
+		if active != nil {
+			active.cancel()
+		}
+	}()
 	var previous windows.SmallRect
 	dirty := true
 	for {
@@ -94,24 +100,28 @@ func GradesView(ctx context.Context, in io.Reader, out io.Writer, rows []librus.
 		}
 		select {
 		case result := <-results:
-			loading = -1
+			if active != nil && active.grade == result.grade {
+				active.cancel()
+				active = nil
+			}
 			if !errors.Is(result.err, context.Canceled) {
 				view.loaded[result.grade] = result
 			}
 			dirty = true
 		default:
 		}
-		if view.detail && loading < 0 {
+		if view.detail && active == nil {
 			grade := view.boxes[view.selected].grade
 			if _, ok := view.loaded[grade]; !ok {
 				if loadDetails == nil {
 					view.loaded[grade] = gradeDetailsResult{}
 				} else {
-					loading = grade
-					go func(ctx context.Context, grade int, id librus.FlexID) {
-						details, err := loadDetails(ctx, id)
+					requestCtx, cancel := context.WithCancel(ctx)
+					active = &gradeDetailsLoader{grade: grade, cancel: cancel}
+					go func(id librus.FlexID) {
+						details, err := loadDetails(requestCtx, id)
 						results <- gradeDetailsResult{grade: grade, details: details, err: err}
-					}(ctx, grade, view.rows[grade].ID)
+					}(view.rows[grade].ID)
 				}
 				dirty = true
 			}
@@ -128,7 +138,7 @@ func GradesView(ctx context.Context, in io.Reader, out io.Writer, rows []librus.
 		if info.Window != previous {
 			view.layout(width)
 			if !view.detail {
-				view.reveal(height - 8)
+				view.reveal(height - 9)
 			}
 			previous, dirty = info.Window, true
 		}
@@ -159,11 +169,15 @@ func GradesView(ctx context.Context, in io.Reader, out io.Writer, rows []librus.
 			return err
 		}
 		if count != 0 {
+			wasDetail, wasSelected := view.detail, view.selected
 			quit, changed := view.handle(event, width, height)
 			if quit {
 				return nil
 			}
-			dirty = dirty || changed
+			if active != nil && (!view.detail || len(view.boxes) == 0 || active.grade != view.boxes[view.selected].grade) {
+				active.cancel()
+			}
+			dirty = dirty || changed || wasDetail != view.detail || wasSelected != view.selected
 		}
 	}
 }
@@ -194,6 +208,11 @@ type gradesSubject struct {
 
 type gradeBox struct {
 	grade, x, y, width int
+}
+
+type gradeDetailsLoader struct {
+	grade  int
+	cancel context.CancelFunc
 }
 
 type gradeDetailsResult struct {
@@ -248,20 +267,23 @@ func (v *gradesView) layout(width int) {
 	}
 	v.boxes, v.total = nil, 0
 	subjectEdge, averageEdge := min(25, width/3), width-15
-	gradeColumns := max(1, (averageEdge-subjectEdge-2)/6)
+	gradeColumns := max(1, (averageEdge-subjectEdge-2)/7)
 	for i := range v.subjects {
 		subject := &v.subjects[i]
 		subject.y = v.total
 		for j, grade := range subject.grades {
 			row, column := j/gradeColumns, j%gradeColumns
 			v.boxes = append(v.boxes, gradeBox{
-				grade: grade, x: subjectEdge + 2 + column*6,
-				y: v.total + 1 + row*3, width: 5,
+				grade: grade, x: subjectEdge + 2 + column*7,
+				y: v.total + 1 + row*4, width: 6,
 			})
 		}
 		rows := max(1, (len(subject.grades)+gradeColumns-1)/gradeColumns)
-		subject.end = v.total + 1 + rows*3
+		subject.end = v.total + 1 + rows*3 + (rows - 1)
 		v.total = subject.end
+	}
+	if v.selected >= len(v.boxes) {
+		v.selected = max(0, len(v.boxes)-1)
 	}
 }
 
@@ -270,7 +292,9 @@ func (v *gradesView) reveal(visible int) {
 		return
 	}
 	box := v.boxes[v.selected]
-	if box.y < v.offset {
+	if visible < 3 {
+		v.offset = box.y
+	} else if box.y < v.offset {
 		v.offset = box.y
 	} else if box.y+3 > v.offset+visible {
 		v.offset = box.y + 3 - visible
@@ -284,26 +308,26 @@ func (v *gradesView) move(key uint16, visible int) {
 	}
 	current := v.boxes[v.selected]
 	cx, cy := current.x+current.width/2, current.y+1
-	best, bestDistance := -1, int(^uint(0)>>1)
+	best, bestPrimary, bestSecondary := -1, int(^uint(0)>>1), int(^uint(0)>>1)
 	for i, box := range v.boxes {
 		if i == v.selected {
 			continue
 		}
 		x, y := box.x+box.width/2, box.y+1
 		dx, dy := x-cx, y-cy
-		valid, distance := false, 0
+		valid, primary, secondary := false, 0, 0
 		switch key {
 		case windows.VK_LEFT:
-			valid, distance = dx < 0, -dx+max(dy, -dy)*4
+			valid, primary, secondary = dx < 0, -dx, max(dy, -dy)
 		case windows.VK_RIGHT:
-			valid, distance = dx > 0, dx+max(dy, -dy)*4
+			valid, primary, secondary = dx > 0, dx, max(dy, -dy)
 		case windows.VK_UP:
-			valid, distance = dy < 0, -dy*4+max(dx, -dx)
+			valid, primary, secondary = dy < 0, -dy, max(dx, -dx)
 		case windows.VK_DOWN:
-			valid, distance = dy > 0, dy*4+max(dx, -dx)
+			valid, primary, secondary = dy > 0, dy, max(dx, -dx)
 		}
-		if valid && distance < bestDistance {
-			best, bestDistance = i, distance
+		if valid && (primary < bestPrimary || primary == bestPrimary && secondary < bestSecondary) {
+			best, bestPrimary, bestSecondary = i, primary, secondary
 		}
 	}
 	if best < 0 {
@@ -415,7 +439,7 @@ func (v *gradesView) handle(event gradesInput, width, height int) (bool, bool) {
 	}
 	switch key {
 	case windows.VK_LEFT, windows.VK_RIGHT, windows.VK_UP, windows.VK_DOWN:
-		v.move(key, height-8)
+		v.move(key, height-9)
 	case windows.VK_RETURN:
 		if len(v.boxes) > 0 {
 			v.openDetail(v.selected)
@@ -453,13 +477,35 @@ func (f gradesFrame) text(x, y int, text string, attributes uint16, limit int) {
 	}
 }
 
+func (f gradesFrame) fill(x, y, width, height int, cell gradesChar) {
+	for row := max(0, y); row < min(f.height, y+height); row++ {
+		for column := max(0, x); column < min(f.width, x+width); column++ {
+			f.cells[row*f.width+column] = cell
+		}
+	}
+}
+
+func gradeCellColor(value string) uint16 {
+	switch strings.TrimSpace(value) {
+	case "0", "1", "1+", "1-", "2", "2+", "2-":
+		return 0x4f
+	case "3", "3+", "3-":
+		return 0x6f
+	case "4", "4+", "4-", "5", "5+", "5-", "6", "6+", "6-":
+		return 0x2f
+	default:
+		return 0x8f
+	}
+}
+
 func (v *gradesView) draw(width, height int) gradesFrame {
 	frame := gradesFrame{width: width, height: height, cells: make([]gradesChar, width*height)}
 	for i := range frame.cells {
 		frame.cells[i] = gradesChar{char: ' ', attributes: 0x07}
 	}
 	heading := uint16(0x0b)
-	if _, noColor := os.LookupEnv("NO_COLOR"); noColor {
+	_, noColor := os.LookupEnv("NO_COLOR")
+	if noColor {
 		heading = 0x0f
 	}
 	frame.text(1, 0, "Oceny", heading, width-14)
@@ -473,6 +519,7 @@ func (v *gradesView) draw(width, height int) gradesFrame {
 	subjectEdge, averageEdge := min(25, width/3), width-15
 	top, contentTop, bottom := 2, 5, height-4
 	visible := bottom - contentTop
+	v.reveal(visible)
 	v.offset = max(0, min(v.offset, v.total-visible))
 	for y := top; y <= bottom; y++ {
 		for _, x := range []int{left, subjectEdge, averageEdge, right} {
@@ -494,57 +541,71 @@ func (v *gradesView) draw(width, height int) gradesFrame {
 	}
 	for _, subject := range v.subjects {
 		line := contentTop + subject.y - v.offset
-		if line >= contentTop && line <= bottom {
+		if line >= contentTop && line < bottom {
 			frame.text(left, line, "├"+strings.Repeat("─", subjectEdge-left-1)+"┼"+strings.Repeat("─", averageEdge-subjectEdge-1)+"┼"+strings.Repeat("─", right-averageEdge-1)+"┤", 0x0f, right-left+1)
 		}
-		labelY := contentTop + subject.y + 2 - v.offset
-		if labelY >= contentTop && labelY <= bottom {
-			frame.text(left+1, labelY, subject.name, 0x07, subjectEdge-left-1)
-			frame.text(averageEdge+1, labelY, subject.average, 0x07, right-averageEdge-1)
+		start, end := max(subject.y+1, v.offset), min(subject.end, v.offset+visible)
+		if start < end {
+			labelY := contentTop + (start+end-1)/2 - v.offset
+			subjectWidth, averageWidth := subjectEdge-left-1, right-averageEdge-1
+			name := subject.name
+			if len(utf16.Encode([]rune(name))) > subjectWidth {
+				var initials []rune
+				for _, word := range strings.Fields(name) {
+					initials = append(initials, unicode.ToUpper([]rune(word)[0]))
+				}
+				name = string(initials)
+			}
+			nameWidth := min(subjectWidth, len(utf16.Encode([]rune(name))))
+			averageLength := min(averageWidth, len(utf16.Encode([]rune(subject.average))))
+			frame.text(left+1+(subjectWidth-nameWidth)/2, labelY, name, 0x07, subjectWidth)
+			frame.text(averageEdge+1+(averageWidth-averageLength)/2, labelY, subject.average, 0x07, averageWidth)
 		}
 	}
-	lastLine := contentTop + v.total - v.offset
-	if lastLine >= contentTop && lastLine <= bottom {
-		frame.text(left, lastLine, "└"+strings.Repeat("─", subjectEdge-left-1)+"┴"+strings.Repeat("─", averageEdge-subjectEdge-1)+"┴"+strings.Repeat("─", right-averageEdge-1)+"┘", 0x0f, right-left+1)
-	}
+	frame.text(left, bottom, "└"+strings.Repeat("─", subjectEdge-left-1)+"┴"+strings.Repeat("─", averageEdge-subjectEdge-1)+"┴"+strings.Repeat("─", right-averageEdge-1)+"┘", 0x0f, right-left+1)
 	for i, box := range v.boxes {
 		y := contentTop + box.y - v.offset
-		if y+2 < contentTop || y > bottom {
+		if y+2 < contentTop || y >= bottom || box.x < subjectEdge || box.x+box.width > averageEdge {
 			continue
 		}
-		value := strings.TrimSpace(schoolText(v.rows[box.grade].Value))
+		value := schoolText(v.rows[box.grade].Value)
 		if value == "" {
 			value = "—"
 		}
-		border, middle, lower := "┌───┐", "│", "└───┘"
-		if i == v.selected {
-			border, middle, lower = "╔═══╗", "║", "╚═══╝"
-		}
-		gradeColor := uint16(0x6f)
-		grade := []rune(value)
-		if len(grade) > 0 && grade[0] >= '1' && grade[0] <= '2' {
-			gradeColor = 0x4f
-		} else if len(grade) > 0 && grade[0] >= '4' && grade[0] <= '6' {
-			gradeColor = 0x2f
-		}
-		if _, noColor := os.LookupEnv("NO_COLOR"); noColor {
+		gradeColor := gradeCellColor(value)
+		if noColor {
 			gradeColor = 0x07
 		}
-		frame.text(box.x, y, border, 0x0f, box.width)
-		frame.text(box.x, y+1, middle+"   "+middle, gradeColor, box.width)
-		textX := box.x + (box.width-len(utf16.Encode(grade)))/2
-		frame.text(textX, y+1, value, gradeColor, box.width-2)
-		frame.text(box.x, y+2, lower, 0x0f, box.width)
+		for row := 0; row < 3; row++ {
+			line := y + row
+			if line < contentTop || line >= bottom {
+				continue
+			}
+			frame.text(box.x, line, "      ", gradeColor, box.width)
+			if i == v.selected {
+				borderColor := gradeColor&0xf0 | 0x0f
+				switch row {
+				case 0:
+					frame.text(box.x, line, "┌────┐", borderColor, box.width)
+				case 1:
+					frame.text(box.x, line, "│", borderColor, 1)
+					frame.text(box.x+box.width-1, line, "│", borderColor, 1)
+				case 2:
+					frame.text(box.x, line, "└────┘", borderColor, box.width)
+				}
+			}
+		}
+		innerWidth := box.width - 2
+		textX := box.x + 1 + max(0, (innerWidth-len(utf16.Encode([]rune(value))))/2)
+		line := y + 1
+		if line >= contentTop && line < bottom {
+			frame.text(textX, line, value, gradeColor, innerWidth)
+		}
 	}
 	if len(v.rows) == 0 {
 		frame.text(left+2, contentTop+1, "Brak ocen.", 0x07, subjectEdge-left-3)
 	}
 	frame.text(1, height-2, "↑ ↓ ← →: wybierz   Enter: szczegóły   Q: wyjdź", heading, width-2)
-	if !v.averagesAvailable {
-		frame.text(1, height-1, "Średnie niedostępne · —: brak wyniku.", 0x07, width-2)
-	} else {
-		frame.text(1, height-1, "Średnie nieoficjalne · —: brak wyniku.", 0x07, width-2)
-	}
 
 	if v.detail && len(v.boxes) > 0 {
 		popupWidth := min(width-4, 76)
@@ -555,6 +616,7 @@ func (v *gradesView) draw(width, height int) gradesFrame {
 		bodyRows := max(1, popupHeight-6)
 		v.detailOffset = max(0, min(v.detailOffset, len(lines)-bodyRows))
 		white := uint16(0x0f)
+		frame.fill(x+1, y+1, popupWidth-2, popupHeight-2, gradesChar{char: ' ', attributes: 0x07})
 		for row := 0; row < popupHeight; row++ {
 			frame.text(x, y+row, "│", white, 1)
 			frame.text(x+popupWidth-1, y+row, "│", white, 1)
@@ -564,7 +626,7 @@ func (v *gradesView) draw(width, height int) gradesFrame {
 		grade := v.rows[v.boxes[v.selected].grade]
 		header := "Szczegóły oceny · " + gradeSubject(grade.Name, grade.SubjectID)
 		frame.text(x+2, y+1, header, heading, popupWidth-4)
-		frame.text(x+1, y+2, "├"+strings.Repeat("─", popupWidth-4)+"┤", white, popupWidth-2)
+		frame.text(x, y+2, "├"+strings.Repeat("─", popupWidth-2)+"┤", white, popupWidth)
 		for i, line := range lines[v.detailOffset:min(len(lines), v.detailOffset+bodyRows)] {
 			frame.text(x+2, y+3+i, line, 0x07, innerWidth)
 		}
