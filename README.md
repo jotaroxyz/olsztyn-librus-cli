@@ -28,7 +28,8 @@ Po instalacji otwórz **nowy** terminal — dopiero wtedy zadziała `librus`.
 | `librus frekwencja` | Pokazuje wszystkie wpisy frekwencji zwrócone przez API, także starsze. |
 | `librus frekwencja --m listopad` | Ogranicza wynik do wybranego miesiąca roku szkolnego klasy. |
 | `librus frekwencja --semestr 1` | Ogranicza wynik do wybranego semestru klasy. |
-| `librus grades` | w terminalu otwiera interaktywny wykaz ocen ze średnimi ważonymi; po przekierowaniu wejścia lub wyjścia wypisuje zwykłą listę. |
+| `librus grades` | Pokazuje wszystkie oceny zwrócone przez API; w terminalu otwiera interaktywny wykaz. |
+| `librus grades --average` | Liczy nieoficjalne średnie ważone według wag kategorii i ustawień oceniania. |
 | `librus average` | Liczy nieoficjalne średnie ważone z ocen cząstkowych według wag kategorii i ustawień oceniania. |
 | `librus timetable [--tomorrow]` | Pokazuje plan na bieżący tydzień (od poniedziałku do niedzieli) lub tylko na jutro (także w weekend), według czasu w Warszawie. |
 | `librus exams` | Pokazuje terminy od dziś (czasu warszawskiego); rozpoznaje sprawdziany i egzaminy po słowach w kategorii lub treści. |
@@ -47,6 +48,8 @@ librus frekwencja --m november
 librus frekwencja --m 11
 librus frekwencja --semestr 1
 librus frekwencja --semestr 2
+librus grades
+librus grades --average
 librus logout
 librus uninstall
 ```

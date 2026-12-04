@@ -18,6 +18,10 @@ import (
 func runSchool(ctx context.Context, command string, deps Deps, args []string, out, errOut io.Writer) int {
 	flags := commandFlags(command)
 	var tomorrow bool
+	var average bool
+	if command == "grades" {
+		flags.BoolVar(&average, "average", false, "")
+	}
 	if command == "timetable" {
 		flags.BoolVar(&tomorrow, "tomorrow", false, "")
 	}
@@ -48,6 +52,12 @@ func runSchool(ctx context.Context, command string, deps Deps, args []string, ou
 	var err error
 	switch command {
 	case "grades":
+		if average {
+			var rows []librus.SubjectAverage
+			rows, err = client.Averages(ctx)
+			writeReport = func() error { return render.Averages(out, rows) }
+			break
+		}
 		var rows []librus.GradeRow
 		rows, err = client.Grades(ctx)
 		writeReport = func() error { return render.Grades(out, rows) }
@@ -131,6 +141,9 @@ func reportRenderError(errOut io.Writer, err error) int {
 
 func schoolUsage(w io.Writer, command string) {
 	fmt.Fprintf(w, "Użycie: librus %s", command)
+	if command == "grades" {
+		fmt.Fprint(w, " [--average]")
+	}
 	if command == "timetable" {
 		fmt.Fprint(w, " [--tomorrow]")
 	}
@@ -138,6 +151,7 @@ func schoolUsage(w io.Writer, command string) {
 	switch command {
 	case "grades":
 		fmt.Fprintln(w, "  Wszystkie oceny z podstawowego wykazu zwróconego przez API.")
+		fmt.Fprintln(w, "  --average    Pokaż nieoficjalne średnie ważone według ustawień oceniania.")
 		fmt.Fprintln(w, "  W terminalu: strzałki wybierają ocenę, Enter otwiera szczegóły, Esc zamyka okno, Q kończy widok.")
 		fmt.Fprintln(w, "  Po przekierowaniu wejścia lub wyjścia: zwykła lista ocen.")
 	case "average":

@@ -128,6 +128,9 @@ func TestSchoolEarlyValidation(t *testing.T) {
 	for _, command := range []string{"grades", "average", "timetable", "exams", "homework"} {
 		t.Run(command, func(t *testing.T) {
 			usage := "Użycie: librus " + command
+			if command == "grades" {
+				usage += " [--average]"
+			}
 			if command == "timetable" {
 				usage += " [--tomorrow]"
 			}
