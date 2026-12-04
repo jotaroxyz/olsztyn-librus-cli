@@ -164,6 +164,8 @@ instead of being saved.
 - `go.mod` sets the Go version and requires chromedp, `x/net`, `x/sys`, `x/text`.
   Prefer the standard library; a new dependency has to earn its place.
 - `dist/` is gitignored. `build.ps1` rewrites it.
+- always run `build.ps1` after code changes so `dist/librus.exe` and
+  `dist/librus-setup.exe` include the latest changes before handoff.
 
 ## Build and test
 
