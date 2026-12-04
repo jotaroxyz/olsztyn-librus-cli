@@ -164,6 +164,7 @@ type Client struct {
 	command  bool
 	canRenew bool
 	renewed  *renewedSession
+	grades   map[FlexID]gradeRecord
 }
 
 type renewedSession struct {

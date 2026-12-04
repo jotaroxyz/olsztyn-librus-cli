@@ -4,8 +4,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"time"
 	_ "time/tzdata" // Windows may not have an IANA time zone database.
 
@@ -49,6 +51,27 @@ func runSchool(ctx context.Context, command string, deps Deps, args []string, ou
 		var rows []librus.GradeRow
 		rows, err = client.Grades(ctx)
 		writeReport = func() error { return render.Grades(out, rows) }
+		input := deps.Stdin
+		if input == nil {
+			input = os.Stdin
+		}
+		if err == nil && render.InteractiveGrades(input, out) {
+			var averages []librus.SubjectAverage
+			var averageErr error
+			if len(rows) > 0 {
+				averages, averageErr = client.Averages(ctx)
+			}
+			if errors.Is(averageErr, context.Canceled) {
+				err = averageErr
+			}
+			writeReport = func() error {
+				if averageErr != nil {
+					fmt.Fprint(errOut, "Średnie niedostępne. ")
+					reportError(errOut, averageErr)
+				}
+				return render.GradesView(ctx, input, out, rows, averages, averageErr == nil, client.GradeDetails)
+			}
+		}
 	case "average":
 		var rows []librus.SubjectAverage
 		rows, err = client.Averages(ctx)
@@ -115,6 +138,8 @@ func schoolUsage(w io.Writer, command string) {
 	switch command {
 	case "grades":
 		fmt.Fprintln(w, "  Wszystkie oceny z podstawowego wykazu zwróconego przez API.")
+		fmt.Fprintln(w, "  W terminalu: strzałki wybierają ocenę, Enter otwiera szczegóły, Esc zamyka okno, Q kończy widok.")
+		fmt.Fprintln(w, "  Po przekierowaniu wejścia lub wyjścia: zwykła lista ocen.")
 	case "average":
 		fmt.Fprintln(w, "  Nieoficjalne średnie ważone według kategorii i ustawień oceniania.")
 	case "timetable":

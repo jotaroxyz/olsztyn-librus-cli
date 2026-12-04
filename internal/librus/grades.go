@@ -16,6 +16,7 @@ import (
 var ErrGradingSystem = errors.New("brak wiarygodnych ustawień oceniania")
 
 type GradeRow struct {
+	ID        FlexID
 	Date      string
 	SubjectID FlexID
 	Name      string
@@ -29,6 +30,9 @@ type SubjectAverage struct {
 }
 
 type gradeRecord struct {
+	Id                                        FlexID
+	AddedBy                                   ID
+	Comments                                  []ID
 	Date, AddDate                             string
 	Grade                                     FlexID
 	Subject, Category                         ID
@@ -40,6 +44,7 @@ type gradeRecord struct {
 func (c *Client) Grades(ctx context.Context) ([]GradeRow, error) {
 	grades, err := apiList[gradeRecord](c, ctx, "Grades", "Grades")
 	if err != nil || len(grades) == 0 {
+		c.grades = nil
 		return nil, err
 	}
 	names, err := c.subjectNames(ctx)
@@ -57,10 +62,14 @@ func (c *Client) Grades(ctx context.Context) ([]GradeRow, error) {
 	}
 	slices.SortStableFunc(grades, func(a, b gradeRecord) int { return cmp.Compare(b.Date, a.Date) })
 	rows := make([]GradeRow, 0, len(grades))
+	c.grades = make(map[FlexID]gradeRecord, len(grades))
 	for _, g := range grades {
 		day, _, _ := strings.Cut(g.Date, " ")
 		id := g.Subject.Id
-		rows = append(rows, GradeRow{Date: day, SubjectID: id, Name: names[id], Value: string(g.Grade)})
+		rows = append(rows, GradeRow{ID: g.Id, Date: day, SubjectID: id, Name: names[id], Value: string(g.Grade)})
+		if g.Id != "" {
+			c.grades[g.Id] = g
+		}
 	}
 	return rows, nil
 }
