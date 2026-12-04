@@ -39,7 +39,7 @@ func TestSchoolReports(t *testing.T) {
 	}{
 		{"grades", []attendanceGET{schoolGrades, schoolSubjects}, time.Time{},
 			"Lista ocen\n\n2026-11-02 · Biologia · 4+\n"},
-		{"average", []attendanceGET{schoolGrades, schoolWeights,
+		{"grades --average", []attendanceGET{schoolGrades, schoolWeights,
 			{path: schoolAPI + "GradingSystem", body: `{"plusValue":"0,25"}`}, schoolSubjects}, time.Time{},
 			"Średnie ważone z przedmiotów\n\nBiologia: 4,25\n\nWyniki obliczone z ocen zwróconych przez API; nie są oficjalnymi średnimi szkoły.\n"},
 		{"exams", []attendanceGET{
@@ -61,7 +61,7 @@ func TestSchoolReports(t *testing.T) {
 			if !tc.now.IsZero() {
 				deps.Now = func() time.Time { return tc.now }
 			}
-			code, out, errOut := runCLI(t, []string{tc.command}, deps)
+			code, out, errOut := runCLI(t, strings.Fields(tc.command), deps)
 			if code != 0 || out != tc.want || errOut != schoolProgress {
 				t.Fatalf("code=%d out=%q stderr=%q; want success, out=%q stderr=%q", code, out, errOut, tc.want, schoolProgress)
 			}
@@ -125,7 +125,7 @@ Niedziela, 08.11.2026
 }
 
 func TestSchoolEarlyValidation(t *testing.T) {
-	for _, command := range []string{"grades", "average", "timetable", "exams", "homework"} {
+	for _, command := range []string{"grades", "timetable", "exams", "homework"} {
 		t.Run(command, func(t *testing.T) {
 			usage := "Użycie: librus " + command
 			if command == "grades" {
@@ -167,7 +167,7 @@ func TestSchoolGradingSystemErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			deps := frekwencjaServer(t, schoolGrades, schoolWeights,
 				attendanceGET{path: schoolAPI + "GradingSystem", status: tc.status, body: `{}`})
-			code, out, errOut := runCLI(t, []string{"average"}, deps)
+			code, out, errOut := runCLI(t, []string{"grades", "--average"}, deps)
 			if code != 1 || out != "" || errOut != schoolProgress+tc.message {
 				t.Fatalf("code=%d out=%q stderr=%q; want error %q and no report", code, out, errOut, tc.message)
 			}

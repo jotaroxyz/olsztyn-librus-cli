@@ -30,7 +30,6 @@ Po instalacji otwórz **nowy** terminal — dopiero wtedy zadziała `librus`.
 | `librus frekwencja --semestr 1` | Ogranicza wynik do wybranego semestru klasy. |
 | `librus grades` | Pokazuje wszystkie oceny zwrócone przez API; w terminalu otwiera interaktywny wykaz. |
 | `librus grades --average` | Liczy nieoficjalne średnie ważone według wag kategorii i ustawień oceniania. |
-| `librus average` | Liczy nieoficjalne średnie ważone z ocen cząstkowych według wag kategorii i ustawień oceniania. |
 | `librus timetable [--tomorrow]` | Pokazuje plan na bieżący tydzień (od poniedziałku do niedzieli) lub tylko na jutro (także w weekend), według czasu w Warszawie. |
 | `librus exams` | Pokazuje terminy od dziś (czasu warszawskiego); rozpoznaje sprawdziany i egzaminy po słowach w kategorii lub treści. |
 | `librus homework` | Pokazuje zadania według terminu oddania, bez terminu na końcu. Nie pobiera załączników. |
@@ -58,7 +57,7 @@ librus uninstall
 
 **Logowanie.** `librus login` otwiera widoczne okno Edge na stronie logowania. Zaloguj się ręcznie; program nie pyta o hasło i go nie zapisuje. Po wykryciu sesji okno się zamyka, a sesja zostaje zapisana.
 
-**Sesja.** `frekwencja`, `grades`, `average`, `timetable`, `exams` i `homework` korzystają z tej samej zapisanej sesji i nie otwierają przeglądarki. Gdy dostęp do API wygaśnie, polecenie może raz spróbować go odnowić, jeśli sesja w portalu jest nadal aktywna. Odnowiony dostęp jest używany tylko w bieżącym poleceniu. Jeśli nie masz zapisanej sesji lub portal nie odnowi dostępu, uruchom `librus login`.
+**Sesja.** `frekwencja`, `grades`, `timetable`, `exams` i `homework` korzystają z tej samej zapisanej sesji i nie otwierają przeglądarki. Gdy dostęp do API wygaśnie, polecenie może raz spróbować go odnowić, jeśli sesja w portalu jest nadal aktywna. Odnowiony dostęp jest używany tylko w bieżącym poleceniu. Jeśli nie masz zapisanej sesji lub portal nie odnowi dostępu, uruchom `librus login`.
 
 **Filtry.** Daty roku szkolnego i koniec pierwszego semestru pochodzą z kalendarza klasy zalogowanego ucznia w Librusie. `--m` przyjmuje polskie i angielskie nazwy miesięcy, skróty oraz liczby 1–12. Uwzględnia tylko dni od początku do końca roku szkolnego włącznie. `--semestr 1` obejmuje dni od początku roku szkolnego do końca pierwszego semestru włącznie. `--semestr 2` zaczyna się następnego dnia i trwa do końca roku szkolnego włącznie. Filtry wykluczają się i pomijają wpisy z nieczytelną datą.
 

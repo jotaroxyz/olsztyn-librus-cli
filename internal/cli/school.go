@@ -82,10 +82,6 @@ func runSchool(ctx context.Context, command string, deps Deps, args []string, ou
 				return render.GradesView(ctx, input, out, rows, averages, averageErr == nil, client.GradeDetails)
 			}
 		}
-	case "average":
-		var rows []librus.SubjectAverage
-		rows, err = client.Averages(ctx)
-		writeReport = func() error { return render.Averages(out, rows) }
 	case "timetable":
 		var days []librus.PlanDay
 		days, err = client.Schedule(ctx, day, tomorrow)
@@ -154,8 +150,6 @@ func schoolUsage(w io.Writer, command string) {
 		fmt.Fprintln(w, "  --average    Pokaż nieoficjalne średnie ważone według ustawień oceniania.")
 		fmt.Fprintln(w, "  W terminalu: strzałki wybierają ocenę, Enter otwiera szczegóły, Esc zamyka okno, Q kończy widok.")
 		fmt.Fprintln(w, "  Po przekierowaniu wejścia lub wyjścia: zwykła lista ocen.")
-	case "average":
-		fmt.Fprintln(w, "  Nieoficjalne średnie ważone według kategorii i ustawień oceniania.")
 	case "timetable":
 		fmt.Fprintln(w, "  Bieżący tydzień od poniedziałku do niedzieli według czasu w Warszawie.")
 		fmt.Fprintln(w, "  --tomorrow    Pokaż tylko jutro, także w weekend.")

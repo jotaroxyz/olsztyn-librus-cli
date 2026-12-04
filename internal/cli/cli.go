@@ -71,7 +71,7 @@ func dispatch(ctx context.Context, command string, rest []string, deps Deps, out
 		return runLogout(deps, rest, out, errOut)
 	case "frekwencja":
 		return runFrekwencja(ctx, deps, rest, out, errOut)
-	case "grades", "average", "timetable", "exams", "homework":
+	case "grades", "timetable", "exams", "homework":
 		return runSchool(ctx, command, deps, rest, out, errOut)
 	case "update":
 		return runUpdate(ctx, deps, rest, out, errOut)
@@ -378,7 +378,6 @@ Polecenia:
   logout       Usuń zapisaną sesję
   frekwencja   Pokaż frekwencję
   grades       Pokaż oceny
-  average      Pokaż nieoficjalne średnie ważone
   timetable    Pokaż plan tygodnia (z --tomorrow: tylko jutro)
   exams        Pokaż nadchodzące sprawdziany i egzaminy
   homework     Pokaż zadania domowe według terminu oddania

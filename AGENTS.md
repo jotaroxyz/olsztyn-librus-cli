@@ -134,7 +134,7 @@ instead of being saved.
   not as a user problem.
 - `Deps` is the test seam; `main.go` is wiring only. If you need a new external
   effect in `cli`, add it to `Deps` and wire it in `main`.
-- Attendance and the school reads (`grades`, `average`, `timetable`, `exams`,
+- Attendance and the school reads (`grades`, `timetable`, `exams`,
   `homework`) share session loading, client setup, status and render-error handling.
   Parse arguments before touching those dependencies; invalid options and command
   help never call the school API. Keep the new reads in the `runSchool` switch.
