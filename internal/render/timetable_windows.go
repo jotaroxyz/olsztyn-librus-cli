@@ -25,7 +25,7 @@ import (
 )
 
 // TimetableView keeps redirected output identical to Timetable.
-func TimetableView(ctx context.Context, in io.Reader, out io.Writer, days []librus.PlanDay) (err error) {
+func TimetableView(ctx context.Context, in io.Reader, out io.Writer, days []librus.PlanDay, load func(context.Context, time.Time, time.Time) ([]librus.PlanDay, error)) (err error) {
 	if !InteractiveGrades(in, out) {
 		return Timetable(out, days)
 	}
@@ -68,12 +68,16 @@ func TimetableView(ctx context.Context, in io.Reader, out io.Writer, days []libr
 	}
 	defer func() { err = errors.Join(err, gradesConsoleCall(activateGradesBuffer, uintptr(original))) }()
 
-	view := &timetableView{days: days}
+	view := &timetableView{days: days, load: load, ctx: ctx, results: make(chan timetableLoadResult, 1)}
+	defer view.cancelLoad()
 	var previous windows.SmallRect
 	dirty := true
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if view.applyLoad() {
+			dirty = true
 		}
 		var info windows.ConsoleScreenBufferInfo
 		if err := windows.GetConsoleScreenBufferInfo(screen, &info); err != nil {
@@ -265,6 +269,87 @@ type timetableView struct {
 	width, height                         int
 	detail                                bool
 	popup                                 windows.SmallRect
+	load                                  func(context.Context, time.Time, time.Time) ([]librus.PlanDay, error)
+	ctx                                   context.Context
+	results                               chan timetableLoadResult
+	cancel                                context.CancelFunc
+	loading                               bool
+	loadError                             string
+}
+
+type timetableLoadResult struct {
+	days []librus.PlanDay
+	err  error
+}
+
+func (v *timetableView) startLoad(weeks int) bool {
+	if v.loading || v.load == nil || len(v.days) == 0 {
+		return false
+	}
+	first := v.days[0].Date.AddDate(0, 0, 7*weeks)
+	last := v.days[len(v.days)-1].Date.AddDate(0, 0, 7*weeks)
+	requestCtx, cancel := context.WithCancel(v.ctx)
+	v.cancel, v.loading, v.loadError = cancel, true, ""
+	go func() {
+		days, err := v.load(requestCtx, first, last)
+		sendTimetableLoadResult(requestCtx, v.results, timetableLoadResult{days: days, err: err})
+	}()
+	return true
+}
+
+func sendTimetableLoadResult(ctx context.Context, results chan<- timetableLoadResult, result timetableLoadResult) {
+	select {
+	case results <- result:
+	case <-ctx.Done():
+	}
+}
+
+func (v *timetableView) applyLoad() bool {
+	select {
+	case result := <-v.results:
+		v.loading = false
+		if v.cancel != nil {
+			v.cancel()
+			v.cancel = nil
+		}
+		if result.err != nil {
+			if !errors.Is(result.err, context.Canceled) {
+				v.loadError = "Nie udało się wczytać planu. Naciśnij E lub W, aby ponowić."
+			}
+			return true
+		}
+		v.days = result.days
+		v.blocks, v.cards, v.spans = nil, nil, nil
+		v.colors = nil
+		v.selected, v.offset, v.detailOffset, v.total = 0, 0, 0, 0
+		v.detail, v.popup = false, windows.SmallRect{}
+		v.width, v.height = 0, 0
+		v.loadError = ""
+		return true
+	default:
+		return false
+	}
+}
+
+func (v *timetableView) cancelLoad() {
+	if v.cancel != nil {
+		v.cancel()
+		v.cancel = nil
+	}
+}
+
+func timetableInterval(days []librus.PlanDay) string {
+	if len(days) == 0 {
+		return ""
+	}
+	first, last := days[0].Date, days[len(days)-1].Date
+	if first.Year() == last.Year() && first.YearDay() == last.YearDay() {
+		return first.Format("02.01.2006")
+	}
+	if first.Year() == last.Year() {
+		return first.Format("02.01") + "–" + last.Format("02.01.2006")
+	}
+	return first.Format("02.01.2006") + "–" + last.Format("02.01.2006")
 }
 
 func (v *timetableView) minWidth() int {
@@ -275,7 +360,7 @@ func (v *timetableView) minWidth() int {
 }
 
 func (v *timetableView) page() []librus.PlanDay {
-	if len(v.days) <= 1 {
+	if len(v.days) != 7 {
 		return v.days
 	}
 	weekdays := make([]librus.PlanDay, 0, min(5, len(v.days)))
@@ -705,6 +790,12 @@ func (v *timetableView) handle(event gradesInput, width, height int) (bool, bool
 		v.detailOffset = max(0, min(v.detailOffset, len(v.details(min(width-4, 76)-4))-visible))
 		return false, previous != v.detailOffset
 	}
+	if key == 'E' {
+		return false, v.startLoad(1)
+	}
+	if key == 'W' {
+		return false, v.startLoad(-1)
+	}
 	previous, selected := v.offset, v.selected
 	visible := height - 10
 	switch key {
@@ -743,11 +834,17 @@ func (v *timetableView) draw(width, height int) gradesFrame {
 		heading = 0x0f
 	}
 	title := "Plan lekcji"
-	if len(v.days) > 1 {
-		title += " · poniedziałek–piątek"
+	interval := timetableInterval(v.days)
+	if interval != "" && width >= 64 {
+		title += " · " + interval
 	}
 	frame.text(1, 0, title, heading, width-14)
 	frame.text(max(0, width-12), 0, "[Q] Wyjdź", heading, 11)
+	if width < 80 {
+		frame.text(1, 1, interval+" E +7/W −7 dni", heading, width-2)
+	} else {
+		frame.text(1, 1, "E: następny tydzień · W: poprzedni tydzień", heading, width-2)
+	}
 	if width < v.minWidth() || height < 14 {
 		frame.text(1, 2, fmt.Sprintf("Powiększ terminal: %d × 14.", v.minWidth()), heading, width-2)
 		return frame
@@ -824,6 +921,11 @@ func (v *timetableView) draw(width, height int) gradesFrame {
 	}
 	if len(days) == 0 {
 		frame.text(1, contentTop, "Brak lekcji.", 0x07, width-2)
+	}
+	if v.loading {
+		frame.text(1, height-3, "Wczytywanie planu…", heading, width-2)
+	} else if v.loadError != "" {
+		frame.text(1, height-3, v.loadError, heading, width-2)
 	}
 	controls := "↑ ↓ ← →: wybierz   Enter: szczegóły   PgUp/PgDn Home/End: przewiń"
 	if width < 80 {

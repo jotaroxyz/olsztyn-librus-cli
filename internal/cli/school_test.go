@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"librus/internal/librus"
+	"librus/internal/session"
 )
 
 const (
@@ -124,6 +125,160 @@ Niedziela, 08.11.2026
 	}
 }
 
+func TestSchoolTimetableExplicitDateDoesNotReadNow(t *testing.T) {
+	deps := frekwencjaServer(t,
+		attendanceGET{path: meURI, body: numericClass},
+		attendanceGET{path: classURI, body: calendar},
+		attendanceGET{
+			path: timetableURI + "2026-11-02",
+			body: `{"Timetable":{"Tuesday":[{"LessonNo":2,"Subject":{"Name":"Fizyka"}}]}}`,
+		})
+	deps.Now = func() time.Time { t.Fatal("explicit --d called Now"); return time.Time{} }
+	code, out, errOut := runCLI(t, []string{"timetable", "--d", "3/11/26"}, deps)
+	want := "Plan lekcji\n\nWtorek, 03.11.2026\n  Nr 2 · Fizyka\n"
+	if code != 0 || out != want || errOut != schoolProgress {
+		t.Fatalf("code=%d out=%q stderr=%q; want explicit Warsaw date without clock", code, out, errOut)
+	}
+}
+
+func TestSchoolTimetableSchoolYearBounds(t *testing.T) {
+	for _, tc := range []struct {
+		date, week string
+	}{
+		{"2026-09-01", "2026-08-31"},
+		{"2026-09-01-2026-09-05", "2026-08-31"},
+		{"2027-06-25", "2027-06-21"},
+		{"2027-06-21-2027-06-25", "2027-06-21"},
+		{"2026-08-31", ""},
+		{"2027-06-26", ""},
+		{"2026-08-31-2026-09-04", ""},
+		{"2027-06-22-2027-06-26", ""},
+		{"2025-11-03-2025-11-07", ""},
+		{"2027-09-01-2027-09-05", ""},
+	} {
+		t.Run(tc.date, func(t *testing.T) {
+			requests := []attendanceGET{
+				{path: meURI, body: `{"Me":{"Class":{"Id":"00066033","Url":"/gateway/api/2.0/Classes/999"}}}`},
+				{path: classURI, body: calendar},
+			}
+			if tc.week != "" {
+				requests = append(requests, attendanceGET{path: timetableURI + tc.week, body: `{"Timetable":{}}`})
+			}
+			deps := frekwencjaServer(t, requests...)
+			deps.Now = func() time.Time { t.Fatal("explicit --d called Now"); return time.Time{} }
+			code, out, errOut := runCLI(t, []string{"timetable", "--d", tc.date}, deps)
+			if tc.week != "" {
+				if code != 0 || !strings.HasPrefix(out, "Plan lekcji\n") || errOut != schoolProgress {
+					t.Fatalf("code=%d out=%q stderr=%q; want inclusive school-year range", code, out, errOut)
+				}
+			} else if code != 1 || out != "" || errOut != schoolProgress+"Błąd pobierania danych: daty planu muszą mieścić się w roku szkolnym Twojej klasy\n" {
+				t.Fatalf("code=%d out=%q stderr=%q; want rejection before timetable fetch", code, out, errOut)
+			}
+		})
+	}
+}
+
+func TestSchoolTimetableCalendarFailsClosed(t *testing.T) {
+	const calendarError = "Brak poprawnego kalendarza roku szkolnego dla Twojej klasy.\n"
+	me := attendanceGET{path: meURI, body: numericClass}
+	for _, tc := range []struct {
+		name       string
+		requests   []attendanceGET
+		message    string
+		cancelPath string
+	}{
+		{"missing class", []attendanceGET{{path: meURI, body: `{"Me":{}}`}}, calendarError, ""},
+		{"malformed Me", []attendanceGET{{path: meURI, body: `{"Me":`}}, calendarError, ""},
+		{"missing bounds", []attendanceGET{me, {path: classURI, body: `{"Class":{}}`}}, calendarError, ""},
+		{"malformed calendar", []attendanceGET{me, {path: classURI, body: `{"Class":`}}, calendarError, ""},
+		{"invalid bounds", []attendanceGET{me, {path: classURI, body: strings.Replace(calendar, "2027-06-25", "2026-06-25", 1)}}, calendarError, ""},
+		{"Me unauthorized", []attendanceGET{{path: meURI, status: http.StatusUnauthorized}}, schoolAuthError, ""},
+		{"class unauthorized", []attendanceGET{me, {path: classURI, status: http.StatusUnauthorized}}, schoolAuthError, ""},
+		{"Me canceled", []attendanceGET{{path: meURI}}, "", meURI},
+		{"class canceled", []attendanceGET{me, {path: classURI}}, "", classURI},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			for i := range tc.requests {
+				if tc.requests[i].path == tc.cancelPath {
+					tc.requests[i].onRequest = cancel
+				}
+			}
+			deps := frekwencjaServer(t, tc.requests...)
+			deps.Now = func() time.Time { t.Fatal("explicit --d called Now"); return time.Time{} }
+			var out, errOut bytes.Buffer
+			deps.Stdout, deps.Stderr = &out, &errOut
+			wantCode := 1
+			if tc.cancelPath != "" {
+				wantCode = ExitInterrupted
+			}
+			if code := Run(ctx, []string{"timetable", "--d", "2026-11-03"}, deps); code != wantCode || out.Len() != 0 || errOut.String() != schoolProgress+tc.message {
+				t.Fatalf("code=%d out=%q stderr=%q; want code=%d and no timetable fetch", code, &out, &errOut, wantCode)
+			}
+		})
+	}
+}
+
+func TestSchoolTimetableNavigationChecksCapturedYear(t *testing.T) {
+	deps := frekwencjaServer(t,
+		attendanceGET{path: meURI, body: numericClass},
+		attendanceGET{path: classURI, body: calendar},
+		attendanceGET{path: timetableURI + "2026-09-07", body: `{"Timetable":{}}`},
+		attendanceGET{path: timetableURI + "2026-09-14", body: `{"Timetable":{}}`},
+		attendanceGET{path: timetableURI + "2027-06-21", body: `{"Timetable":{}}`},
+	)
+	client := deps.NewClient(nil)
+	year, err := client.SchoolYear(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	warsaw, err := time.LoadLocation("Europe/Warsaw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		first, last string
+		shift       int
+		want        bool
+	}{
+		{"2026-09-07", "2026-09-11", 0, true},
+		{"2026-09-07", "2026-09-11", -7, false},
+		{"2026-09-07", "2026-09-11", 7, true},
+		{"2027-06-14", "2027-06-18", 7, true},
+		{"2027-06-21", "2027-06-25", 7, false},
+		{"2027-06-17", "2027-06-21", 7, false},
+	} {
+		first, last, err := parseTimetableDateRange(tc.first+"-"+tc.last, warsaw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		days, err := loadTimetableRange(context.Background(), client, year, first.AddDate(0, 0, tc.shift), last.AddDate(0, 0, tc.shift))
+		if tc.want && (err != nil || len(days) != 5) || !tc.want && (err == nil || days != nil) {
+			t.Fatalf("%s..%s shift=%d: days=%v err=%v; want success=%v", tc.first, tc.last, tc.shift, days, err, tc.want)
+		}
+	}
+}
+
+func TestSchoolTimetableDateValidationBeforeDependencies(t *testing.T) {
+	for _, args := range [][]string{
+		{"timetable", "--d", "31/02/2026"},
+		{"timetable", "--d="},
+		{"timetable", "--d=", "--tomorrow"},
+	} {
+		code, out, errOut := runCLI(t, args, Deps{
+			Now: func() time.Time { t.Fatal("invalid date called Now"); return time.Time{} },
+			NewClient: func(*session.State) *librus.Client {
+				t.Fatal("invalid date constructed client")
+				return nil
+			},
+		})
+		if code != 1 || out != "" || !strings.HasPrefix(errOut, "Błąd:") || strings.Contains(errOut, "brak konfiguracji") {
+			t.Fatalf("args=%q code=%d out=%q stderr=%q", args, code, out, errOut)
+		}
+	}
+}
+
 func TestSchoolTimetableHelpControls(t *testing.T) {
 	code, out, errOut := runCLI(t, []string{"timetable", "--help"}, Deps{})
 	if code != 0 || errOut != "" {
@@ -132,7 +287,9 @@ func TestSchoolTimetableHelpControls(t *testing.T) {
 	for _, text := range []string{
 		"strzałki wybierają lekcję, Enter otwiera szczegóły, Esc zamyka okno, Q kończy widok.",
 		"PgUp/PgDn i Home/End przewijają plan; ↑ ↓ przewijają szczegóły.",
-		"--tomorrow    Pokaż tylko jutro, także w weekend.",
+		"--tomorrow    Pokaż tylko jutro, także w weekend; wyklucza się z --d.",
+		"--d DATA      Pokaż datę lub zakres do 5 dni w roku szkolnym Twojej klasy; formaty D/M/RRRR, RRRR-MM-DD.",
+		"W terminalu: E następny tydzień, W poprzedni; strzałki wybierają lekcję, Enter otwiera szczegóły, Esc zamyka okno, Q kończy widok.",
 		"Po przekierowaniu wejścia lub wyjścia albo przy TERM=dumb: zwykła lista lekcji.",
 	} {
 		if !strings.Contains(out, text) {
@@ -149,7 +306,7 @@ func TestSchoolEarlyValidation(t *testing.T) {
 				usage += " [--average]"
 			}
 			if command == "timetable" {
-				usage += " [--tomorrow]"
+				usage += " [--tomorrow | --d DATA]"
 			}
 			usage += "\n"
 			code, out, errOut := runCLI(t, []string{command, "--help"}, Deps{})

@@ -378,7 +378,7 @@ Polecenia:
   logout       Usuń zapisaną sesję
   frekwencja   Pokaż frekwencję
   grades       Pokaż oceny
-  timetable    Pokaż plan tygodnia (z --tomorrow: tylko jutro)
+  timetable    Pokaż plan tygodnia (z --tomorrow: jutro, z --d: wybrany zakres)
   exams        Pokaż nadchodzące sprawdziany i egzaminy
   homework     Pokaż zadania domowe według terminu oddania
   update       Sprawdź dostępność aktualizacji i otwórz link do instalatora

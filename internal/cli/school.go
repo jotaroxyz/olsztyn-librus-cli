@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -18,15 +19,40 @@ import (
 func runSchool(ctx context.Context, command string, deps Deps, args []string, out, errOut io.Writer) int {
 	flags := commandFlags(command)
 	var tomorrow bool
+	var dateArg string
 	var average bool
 	if command == "grades" {
 		flags.BoolVar(&average, "average", false, "")
 	}
 	if command == "timetable" {
 		flags.BoolVar(&tomorrow, "tomorrow", false, "")
+		flags.StringVar(&dateArg, "d", "", "")
 	}
 	if done, code := parseFlags(flags, args, func(w io.Writer) { schoolUsage(w, command) }, out, errOut); done {
 		return code
+	}
+
+	dateSpecified := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "d" {
+			dateSpecified = true
+		}
+	})
+	var first, last time.Time
+	if command == "timetable" {
+		if dateSpecified && tomorrow {
+			return fail(errOut, "opcje --d i --tomorrow wykluczają się", func(w io.Writer) { schoolUsage(w, command) })
+		}
+		if dateSpecified {
+			warsaw, err := time.LoadLocation("Europe/Warsaw")
+			if err != nil {
+				return fail(errOut, "nie można wczytać strefy czasowej Europe/Warsaw: "+err.Error(), nil)
+			}
+			first, last, err = parseTimetableDateRange(dateArg, warsaw)
+			if err != nil {
+				return fail(errOut, err.Error(), func(w io.Writer) { schoolUsage(w, command) })
+			}
+		}
 	}
 
 	client, code := schoolClient(ctx, deps, errOut)
@@ -34,7 +60,23 @@ func runSchool(ctx context.Context, command string, deps Deps, args []string, ou
 		return code
 	}
 	var day time.Time
-	if command == "timetable" || command == "exams" {
+	if command == "timetable" {
+		if !dateSpecified {
+			if deps.Now == nil {
+				return missingDependency(errOut, "zegar")
+			}
+			warsaw, err := time.LoadLocation("Europe/Warsaw")
+			if err != nil {
+				return fail(errOut, "nie można wczytać strefy czasowej Europe/Warsaw: "+err.Error(), nil)
+			}
+			day = deps.Now().In(warsaw)
+			if tomorrow {
+				day = day.AddDate(0, 0, 1)
+			}
+			first = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, warsaw)
+			last = first
+		}
+	} else if command == "exams" {
 		if deps.Now == nil {
 			return missingDependency(errOut, "zegar")
 		}
@@ -43,9 +85,6 @@ func runSchool(ctx context.Context, command string, deps Deps, args []string, ou
 			return fail(errOut, "nie można wczytać strefy czasowej Europe/Warsaw: "+err.Error(), nil)
 		}
 		day = deps.Now().In(warsaw)
-		if tomorrow {
-			day = day.AddDate(0, 0, 1)
-		}
 	}
 
 	var writeReport func() error
@@ -84,12 +123,30 @@ func runSchool(ctx context.Context, command string, deps Deps, args []string, ou
 		}
 	case "timetable":
 		var days []librus.PlanDay
-		days, err = client.Schedule(ctx, day, tomorrow)
+		var load func(context.Context, time.Time, time.Time) ([]librus.PlanDay, error)
+		if dateSpecified || tomorrow {
+			load = client.ScheduleRange
+			if dateSpecified {
+				year, calendarErr := client.SchoolYear(ctx)
+				if calendarErr != nil {
+					return reportError(errOut, calendarErr)
+				}
+				load = func(ctx context.Context, from, to time.Time) ([]librus.PlanDay, error) {
+					return loadTimetableRange(ctx, client, year, from, to)
+				}
+			}
+			days, err = load(ctx, first, last)
+		} else {
+			days, err = client.Schedule(ctx, first, false)
+			load = func(ctx context.Context, from, _ time.Time) ([]librus.PlanDay, error) {
+				return client.Schedule(ctx, from, false)
+			}
+		}
 		input := deps.Stdin
 		if input == nil {
 			input = os.Stdin
 		}
-		writeReport = func() error { return render.TimetableView(ctx, input, out, days) }
+		writeReport = func() error { return render.TimetableView(ctx, input, out, days, load) }
 	case "exams":
 		var items []librus.Exam
 		items, err = client.Exams(ctx, day)
@@ -110,6 +167,13 @@ func runSchool(ctx context.Context, command string, deps Deps, args []string, ou
 		return ExitInterrupted
 	}
 	return reportRenderError(errOut, err)
+}
+
+func loadTimetableRange(ctx context.Context, client *librus.Client, year *librus.SchoolYear, first, last time.Time) ([]librus.PlanDay, error) {
+	if !year.IncludesDate(first) || !year.IncludesDate(last) {
+		return nil, errors.New("daty planu muszą mieścić się w roku szkolnym Twojej klasy")
+	}
+	return client.ScheduleRange(ctx, first, last)
 }
 
 func schoolClient(ctx context.Context, deps Deps, errOut io.Writer) (*librus.Client, int) {
@@ -145,7 +209,7 @@ func schoolUsage(w io.Writer, command string) {
 		fmt.Fprint(w, " [--average]")
 	}
 	if command == "timetable" {
-		fmt.Fprint(w, " [--tomorrow]")
+		fmt.Fprint(w, " [--tomorrow | --d DATA]")
 	}
 	fmt.Fprint(w, "\n\n")
 	switch command {
@@ -155,9 +219,10 @@ func schoolUsage(w io.Writer, command string) {
 		fmt.Fprintln(w, "  W terminalu: strzałki wybierają ocenę, Enter otwiera szczegóły, Esc zamyka okno, Q kończy widok.")
 		fmt.Fprintln(w, "  Po przekierowaniu wejścia lub wyjścia: zwykła lista ocen.")
 	case "timetable":
-		fmt.Fprintln(w, "  Bieżący tydzień od poniedziałku do piątku według czasu w Warszawie.")
-		fmt.Fprintln(w, "  --tomorrow    Pokaż tylko jutro, także w weekend.")
-		fmt.Fprintln(w, "  W terminalu: strzałki wybierają lekcję, Enter otwiera szczegóły, Esc zamyka okno, Q kończy widok.")
+		fmt.Fprintln(w, "  Bieżący tydzień od poniedziałku do niedzieli według czasu w Warszawie.")
+		fmt.Fprintln(w, "  --tomorrow    Pokaż tylko jutro, także w weekend; wyklucza się z --d.")
+		fmt.Fprintln(w, "  --d DATA      Pokaż datę lub zakres do 5 dni w roku szkolnym Twojej klasy; formaty D/M/RRRR, RRRR-MM-DD.")
+		fmt.Fprintln(w, "  W terminalu: E następny tydzień, W poprzedni; strzałki wybierają lekcję, Enter otwiera szczegóły, Esc zamyka okno, Q kończy widok.")
 		fmt.Fprintln(w, "  PgUp/PgDn i Home/End przewijają plan; ↑ ↓ przewijają szczegóły.")
 		fmt.Fprintln(w, "  Po przekierowaniu wejścia lub wyjścia albo przy TERM=dumb: zwykła lista lekcji.")
 	case "exams":

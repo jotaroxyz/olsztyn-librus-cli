@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	_ "time/tzdata"
 )
 
 func TestScheduleWeek(t *testing.T) {
@@ -375,6 +376,256 @@ func TestScheduleRequestErrors(t *testing.T) {
 				}
 			} else if len(days) != 1 || !reflect.DeepEqual(days[0].Slots, [][]PlanLesson{{{}}}) {
 				t.Errorf("days = %+v, want one lesson with an unknown subject", days)
+			}
+		})
+	}
+}
+
+func TestScheduleRangeCalendar(t *testing.T) {
+	loc, err := time.LoadLocation("Europe/Warsaw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		year       int
+		month      time.Month
+		day, count int
+		weeks      []string
+	}{
+		{"single", 2026, 11, 3, 1, []string{"2026-11-02"}},
+		{"five same week", 2026, 11, 3, 5, []string{"2026-11-02"}},
+		{"five across weeks", 2026, 11, 6, 5, []string{"2026-11-02", "2026-11-09"}},
+		{"weekend", 2026, 11, 7, 2, []string{"2026-11-02"}},
+		{"year boundary", 2027, 1, 1, 5, []string{"2026-12-28", "2027-01-04"}},
+		{"spring DST", 2026, 3, 27, 5, []string{"2026-03-23", "2026-03-30"}},
+		{"fall DST", 2026, 10, 23, 5, []string{"2026-10-19", "2026-10-26"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := make(chan string, 10)
+			c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests <- r.Method + " " + r.URL.RequestURI()
+				_, _ = io.WriteString(w, `{"Timetable":{}}`)
+			}))
+			defer closeServer()
+			first := time.Date(tc.year, tc.month, tc.day, 17, 25, 30, 123, loc)
+			last := time.Date(tc.year, tc.month, tc.day+tc.count-1, 1, 2, 3, 456, loc)
+			days, err := c.ScheduleRange(context.Background(), first, last)
+			if err != nil || len(days) != tc.count {
+				t.Fatalf("days = %+v, err = %v; want %d days", days, err, tc.count)
+			}
+			for i, day := range days {
+				want := time.Date(tc.year, tc.month, tc.day+i, 0, 0, 0, 0, loc)
+				if day.Date != want || day.Slots != nil {
+					t.Errorf("day %d = %+v, want empty day at %v", i, day, want)
+				}
+			}
+			var got []string
+			for len(requests) > 0 {
+				got = append(got, <-requests)
+			}
+			var want []string
+			for _, week := range tc.weeks {
+				want = append(want, "GET "+timetablesPath+week)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("requests = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestScheduleRangeSelection(t *testing.T) {
+	c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.RequestURI() {
+		case "GET " + timetablesPath + "2026-11-02":
+			_, _ = io.WriteString(w, `{"Timetable":{
+				"Monday":{"malformed":"unselected day"},
+				"Thursday":[{"Teacher":{"Id":99}}],
+				"Friday":{"malformed":"ISO wins"},
+				"2026-11-06":[{"Subject":{"Name":"Friday"}}],
+				"2026-11-07":null,
+				"Saturday":[{"Teacher":{"Id":99}}],
+				"2026-11-09":[{"IsCanceled":"invalid but outside this week"}]
+			}}`)
+		case "GET " + timetablesPath + "2026-11-09":
+			_, _ = io.WriteString(w, `{"Timetable":{
+				"2026-11-06":[{"IsCanceled":"invalid but outside this week"}],
+				"Monday":[{"Subject":{"Name":"Monday"}}],
+				"2026-11-10":[{"Subject":{"Name":"Tuesday"}}],
+				"Tuesday":{"malformed":"ISO wins"},
+				"Wednesday":[{"Teacher":{"Id":99},"IsCanceled":"invalid"}]
+			}}`)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer closeServer()
+	first := time.Date(2026, 11, 6, 0, 0, 0, 0, time.UTC)
+	days, err := c.ScheduleRange(context.Background(), first, first.AddDate(0, 0, 4))
+	if err != nil || len(days) != 5 {
+		t.Fatalf("days = %+v, err = %v; want five selected days", days, err)
+	}
+	for i, name := range []string{"Friday", "", "", "Monday", "Tuesday"} {
+		var want [][]PlanLesson
+		if name != "" {
+			want = [][]PlanLesson{{{Subject: name}}}
+		}
+		if !reflect.DeepEqual(days[i].Slots, want) {
+			t.Errorf("day %d slots = %+v, want %+v", i, days[i].Slots, want)
+		}
+	}
+}
+
+func TestScheduleRangeEnrichmentCaches(t *testing.T) {
+	for _, tc := range []struct {
+		name, subjectBody, teacherBody, subject, teacher string
+		subjectStatus, teacherStatus                     int
+	}{
+		{"names", `{"Subjects":[{"Id":7,"Name":" Fizyka "}]}`, `{"User":{"Id":7,"FirstName":" Anna "}}`, "Fizyka", "Anna", 200, 200},
+		{"failed", ``, ``, "", "", 503, 503},
+		{"empty", `{"Subjects":[]}`, `{"User":{"Id":7,"FirstName":" "}}`, "", "", 200, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var subjects, teachers atomic.Int32
+			c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.RequestURI() {
+				case "GET " + timetablesPath + "2026-11-02":
+					_, _ = io.WriteString(w, `{"Timetable":{"Sunday":[{"Subject":{"Id":7},"Teacher":{"Id":7,"Url":"/unexpected"}}]}}`)
+				case "GET " + timetablesPath + "2026-11-09":
+					_, _ = io.WriteString(w, `{"Timetable":{"Monday":[{"Subject":{"Id":7},"Teacher":{"Id":7}}],"Tuesday":[{"Subject":{"Id":7,"Name":" Historia "},"Teacher":{"Id":7}}]}}`)
+				case "GET " + subjectsPath:
+					subjects.Add(1)
+					w.WriteHeader(tc.subjectStatus)
+					_, _ = io.WriteString(w, tc.subjectBody)
+				case "GET " + gatewayPrefix + "Users/7":
+					teachers.Add(1)
+					w.WriteHeader(tc.teacherStatus)
+					_, _ = io.WriteString(w, tc.teacherBody)
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
+					http.NotFound(w, r)
+				}
+			}))
+			defer closeServer()
+			first := time.Date(2026, 11, 8, 0, 0, 0, 0, time.UTC)
+			for call := 1; call <= 2; call++ {
+				days, err := c.ScheduleRange(context.Background(), first, first.AddDate(0, 0, 2))
+				if err != nil || len(days) != 3 {
+					t.Fatalf("days = %+v, err = %v; want three days", days, err)
+				}
+				for i, subject := range []string{tc.subject, tc.subject, "Historia"} {
+					want := [][]PlanLesson{{{Subject: subject, Teacher: tc.teacher}}}
+					if !reflect.DeepEqual(days[i].Slots, want) {
+						t.Errorf("day %d slots = %+v, want %+v", i, days[i].Slots, want)
+					}
+				}
+				if subjects.Load() != int32(call) || teachers.Load() != int32(call) {
+					t.Errorf("subject/teacher requests = %d/%d, want %d each", subjects.Load(), teachers.Load(), call)
+				}
+			}
+		})
+	}
+}
+
+func TestScheduleRangeInvalid(t *testing.T) {
+	var requests atomic.Int32
+	c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		t.Errorf("unexpected request: %s", r.URL.RequestURI())
+	}))
+	defer closeServer()
+	first := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
+	for _, offset := range []int{-1, 5, 365} {
+		days, err := c.ScheduleRange(context.Background(), first, first.AddDate(0, 0, offset))
+		if days != nil || !errors.Is(err, errScheduleRange) || err.Error() != "ScheduleRange" {
+			t.Errorf("offset %d: days = %+v, err = %v; want range error", offset, days, err)
+		}
+	}
+	if requests.Load() != 0 {
+		t.Errorf("requests = %d, want none", requests.Load())
+	}
+}
+
+func TestScheduleRangeFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name, stage, body string
+		status            int
+		cancel            bool
+		want              error
+	}{
+		{name: "second week request", stage: "week", status: http.StatusServiceUnavailable},
+		{name: "second week auth", stage: "week", status: http.StatusUnauthorized, want: ErrUnauthorized},
+		{name: "second week JSON", stage: "week", body: `{"Timetable":`},
+		{name: "second week missing timetable", stage: "week", body: `{}`},
+		{name: "second week malformed day", stage: "week", body: `{"Timetable":{"Monday":{"invalid":true}}}`},
+		{name: "second week malformed metadata", stage: "week", body: `{"Timetable":{"Monday":[{"IsCanceled":"invalid"}]}}`},
+		{name: "second week canceled", stage: "week", cancel: true, want: context.Canceled},
+		{name: "second week teacher auth", stage: "teacher", status: http.StatusUnauthorized, want: ErrUnauthorized},
+		{name: "second week teacher canceled", stage: "teacher", cancel: true, want: context.Canceled},
+		{name: "second week subject auth", stage: "subject", status: http.StatusUnauthorized, want: ErrUnauthorized},
+		{name: "second week subject canceled", stage: "subject", cancel: true, want: context.Canceled},
+		{name: "already canceled", stage: "before", want: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var weeks atomic.Int32
+			c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var stage string
+				switch r.Method + " " + r.URL.RequestURI() {
+				case "GET " + timetablesPath + "2026-11-02":
+					weeks.Add(1)
+					_, _ = io.WriteString(w, `{"Timetable":{"Sunday":[{"Subject":{"Name":"First week"}}]}}`)
+					return
+				case "GET " + timetablesPath + "2026-11-09":
+					weeks.Add(1)
+					stage = "week"
+					if tc.stage != stage {
+						_, _ = io.WriteString(w, `{"Timetable":{"Monday":[{"Subject":{"Id":7},"Teacher":{"Id":7}}]}}`)
+						return
+					}
+				case "GET " + subjectsPath:
+					stage = "subject"
+					if tc.stage != stage {
+						_, _ = io.WriteString(w, `{"Subjects":[]}`)
+						return
+					}
+				case "GET " + gatewayPrefix + "Users/7":
+					stage = "teacher"
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
+					http.NotFound(w, r)
+					return
+				}
+				if stage != tc.stage {
+					t.Errorf("unexpected enrichment stage: %s", stage)
+				}
+				if tc.cancel {
+					cancel()
+					return
+				}
+				if tc.status != 0 {
+					w.WriteHeader(tc.status)
+				}
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer closeServer()
+			if tc.stage == "before" {
+				cancel()
+			}
+			first := time.Date(2026, 11, 8, 0, 0, 0, 0, time.UTC)
+			days, err := c.ScheduleRange(ctx, first, first.AddDate(0, 0, 1))
+			if days != nil || err == nil || (tc.want != nil && !errors.Is(err, tc.want)) {
+				t.Fatalf("days = %+v, err = %v; want no days and error %v", days, err, tc.want)
+			}
+			wantWeeks := int32(2)
+			if tc.stage == "before" {
+				wantWeeks = 0
+			}
+			if weeks.Load() != wantWeeks {
+				t.Errorf("week requests = %d, want %d", weeks.Load(), wantWeeks)
 			}
 		})
 	}

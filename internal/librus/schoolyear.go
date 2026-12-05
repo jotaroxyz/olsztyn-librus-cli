@@ -56,6 +56,11 @@ func (c *Client) SchoolYear(ctx context.Context) (*SchoolYear, error) {
 	})
 }
 
+func (y *SchoolYear) IncludesDate(day time.Time) bool {
+	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, y.begin.Location())
+	return !day.Before(y.begin) && !day.After(y.end)
+}
+
 func (y *SchoolYear) IncludesMonth(month time.Month) bool {
 	year := y.begin.Year()
 	if month < y.begin.Month() {

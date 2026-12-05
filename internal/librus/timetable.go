@@ -3,6 +3,7 @@ package librus
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -32,6 +33,8 @@ type planEntry struct {
 	Classroom           struct{ Name, Symbol string }
 }
 
+var errScheduleRange = errors.New("ScheduleRange")
+
 // Schedule projects the supplied local date or its Monday–Sunday week.
 func (c *Client) Schedule(ctx context.Context, day time.Time, oneDay bool) ([]PlanDay, error) {
 	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, day.Location())
@@ -41,42 +44,71 @@ func (c *Client) Schedule(ctx context.Context, day time.Time, oneDay bool) ([]Pl
 	if oneDay {
 		first, count = day, 1
 	}
+	return c.scheduleDays(ctx, first, count)
+}
+
+// ScheduleRange projects one to five inclusive local calendar dates.
+func (c *Client) ScheduleRange(ctx context.Context, first, last time.Time) ([]PlanDay, error) {
+	loc := first.Location()
+	first = time.Date(first.Year(), first.Month(), first.Day(), 0, 0, 0, 0, loc)
+	last = time.Date(last.Year(), last.Month(), last.Day(), 0, 0, 0, 0, loc)
+	if last.Before(first) || last.After(first.AddDate(0, 0, 4)) {
+		return nil, errScheduleRange
+	}
+	count := 1
+	for day := first; day.Before(last); day = day.AddDate(0, 0, 1) {
+		count++
+	}
+	return c.scheduleDays(ctx, first, count)
+}
+
+func (c *Client) scheduleDays(ctx context.Context, first time.Time, count int) ([]PlanDay, error) {
 	days := make([]PlanDay, count)
 	for i := range days {
 		days[i].Date = first.AddDate(0, 0, i)
 	}
 
-	// the attendance decoder flattens slots; decode only the displayed dates here.
-	entries, err := getAPI(c, ctx, timetablesPath+monday.Format(dateLayout), func(body []byte) ([][][]*planEntry, error) {
-		var res struct{ Timetable map[string]json.RawMessage }
-		if err := json.Unmarshal(body, &res); err != nil {
-			return nil, fmt.Errorf("Timetable: %w", err)
-		}
-		if res.Timetable == nil {
-			return nil, errMissingTimetable
-		}
-		byDay := make([][][]*planEntry, len(days))
-		for i, plan := range days {
-			key := plan.Date.Format(dateLayout)
-			raw, ok := res.Timetable[key]
-			if !ok {
-				key = plan.Date.Weekday().String()
-				raw, ok = res.Timetable[key]
+	var entries [][][]*planEntry
+	for start := 0; start < len(days); {
+		day := days[start].Date
+		offset := (int(day.Weekday()) + 6) % 7
+		monday := day.AddDate(0, 0, -offset)
+		end := min(len(days), start+7-offset)
+		// the attendance decoder flattens slots; decode only the displayed dates here.
+		chunk, err := getAPI(c, ctx, timetablesPath+monday.Format(dateLayout), func(body []byte) ([][][]*planEntry, error) {
+			var res struct{ Timetable map[string]json.RawMessage }
+			if err := json.Unmarshal(body, &res); err != nil {
+				return nil, fmt.Errorf("Timetable: %w", err)
 			}
-			if ok {
-				slots, err := decodePlanSlots(raw)
-				if err != nil {
-					return nil, fmt.Errorf("Timetable[%s]: %w", key, err)
+			if res.Timetable == nil {
+				return nil, errMissingTimetable
+			}
+			byDay := make([][][]*planEntry, end-start)
+			for i, plan := range days[start:end] {
+				key := plan.Date.Format(dateLayout)
+				raw, ok := res.Timetable[key]
+				if !ok {
+					key = plan.Date.Weekday().String()
+					raw, ok = res.Timetable[key]
 				}
-				byDay[i] = slots
+				if ok {
+					slots, err := decodePlanSlots(raw)
+					if err != nil {
+						return nil, fmt.Errorf("Timetable[%s]: %w", key, err)
+					}
+					byDay[i] = slots
+				}
 			}
+			return byDay, nil
+		})
+		if err != nil {
+			return nil, err
 		}
-		return byDay, nil
-	})
-	if err != nil {
-		return nil, err
+		entries = append(entries, chunk...)
+		start = end
 	}
 
+	var err error
 	var names map[FlexID]string
 	teachers := make(map[FlexID]string)
 	lookedUp := false

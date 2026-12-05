@@ -536,9 +536,13 @@ func TestTimetableViewPlainFallback(t *testing.T) {
 	if err := Timetable(&plain, days); err != nil {
 		t.Fatal(err)
 	}
+	load := func(context.Context, time.Time, time.Time) ([]librus.PlanDay, error) {
+		t.Fatal("redirected view invoked the interactive loader")
+		return nil, nil
+	}
 	for _, input := range []io.Reader{nil, (*os.File)(nil), strings.NewReader("q"), os.Stdin} {
 		var out strings.Builder
-		if err := TimetableView(context.Background(), input, &out, days); err != nil || out.String() != plain.String() {
+		if err := TimetableView(context.Background(), input, &out, days, load); err != nil || out.String() != plain.String() {
 			t.Fatalf("redirected output: err=%v got=%q want=%q", err, out.String(), plain.String())
 		}
 	}
@@ -555,7 +559,7 @@ func TestTimetableViewPlainFallback(t *testing.T) {
 		if dumb {
 			input = os.Stdin
 		}
-		if err := TimetableView(context.Background(), input, out, days); err != nil {
+		if err := TimetableView(context.Background(), input, out, days, nil); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := out.Seek(0, io.SeekStart); err != nil {
@@ -567,7 +571,7 @@ func TestTimetableViewPlainFallback(t *testing.T) {
 		}
 	}
 	want := errors.New("write failed")
-	if err := TimetableView(context.Background(), strings.NewReader(""), timetableErrorWriter{want}, days); !errors.Is(err, want) {
+	if err := TimetableView(context.Background(), strings.NewReader(""), timetableErrorWriter{want}, days, nil); !errors.Is(err, want) {
 		t.Fatalf("fallback writer error=%v; want %v", err, want)
 	}
 }
@@ -1088,6 +1092,228 @@ func TestTimetablePopupScrollCloseResizeAndQuit(t *testing.T) {
 	}
 	if _, changed := view.handle(timetableKey(windows.VK_ESCAPE), 1, 1); !changed || view.detail || view.selected != selected {
 		t.Fatal("Escape did not close popup in small terminal")
+	}
+}
+
+func TestTimetableViewIgnoresNumpadAndFunctionKeys(t *testing.T) {
+	requested := make(chan struct{}, 2)
+	view := &timetableView{
+		days: timetableWeek(), ctx: context.Background(), results: make(chan timetableLoadResult, 1),
+		load: func(context.Context, time.Time, time.Time) ([]librus.PlanDay, error) {
+			requested <- struct{}{}
+			return timetableWeek(), nil
+		},
+	}
+	for _, key := range []uint16{'e', 'w'} {
+		if quit, changed := view.handle(timetableKey(key), 100, 24); quit || changed || view.loading {
+			t.Errorf("virtual key %#x unexpectedly navigated", key)
+		}
+	}
+	select {
+	case <-requested:
+		t.Fatal("unrelated virtual key requested a timetable")
+	default:
+	}
+}
+
+func waitTimetableLoad(t *testing.T, view *timetableView) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if view.applyLoad() {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("timetable load did not finish")
+}
+
+func TestTimetableViewAsyncWindowNavigation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	requested := make(chan [2]time.Time, 2)
+	release := make(chan struct{})
+	replacement := append([]librus.PlanDay(nil), timetableWeek()[1:4]...)
+	replacement[0].Date = time.Date(2026, 11, 9, 0, 0, 0, 0, time.UTC)
+	replacement[1].Date = replacement[0].Date.AddDate(0, 0, 1)
+	replacement[2].Date = replacement[0].Date.AddDate(0, 0, 2)
+	replacement[0].Slots = [][]librus.PlanLesson{{{Subject: "Nowy przedmiot"}}}
+	view := &timetableView{
+		days: timetableWeek(), ctx: ctx, results: make(chan timetableLoadResult, 1),
+		load: func(ctx context.Context, first, last time.Time) ([]librus.PlanDay, error) {
+			requested <- [2]time.Time{first, last}
+			select {
+			case <-release:
+				return replacement, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		},
+	}
+	view.draw(100, 24)
+	view.selected, view.offset, view.detail, view.detailOffset = 2, 3, true, 4
+	if quit, changed := view.handle(timetableKey('E'), 100, 24); quit || changed || view.loading {
+		t.Fatal("E navigated while popup was open")
+	}
+	view.detail = false
+	if quit, changed := view.handle(timetableKey('E'), 100, 24); quit || !changed || !view.loading {
+		t.Fatal("E did not start asynchronous navigation")
+	}
+	rangeDates := <-requested
+	if rangeDates[0].Format("2006-01-02") != "2026-11-09" || rangeDates[1].Format("2006-01-02") != "2026-11-15" {
+		t.Fatalf("requested window = %s..%s", rangeDates[0], rangeDates[1])
+	}
+	if quit, changed := view.handle(timetableKey('W'), 100, 24); quit || changed {
+		t.Fatal("repeated navigation was not ignored while loading")
+	}
+	if view.days[0].Date.Format("2006-01-02") != "2026-11-02" || view.selected != 2 || view.offset != 3 {
+		t.Fatal("current view changed before successful load")
+	}
+	close(release)
+	waitTimetableLoad(t, view)
+	if len(view.days) != 3 || view.days[0].Date.Format("2006-01-02") != "2026-11-09" ||
+		view.selected != 0 || view.offset != 0 || view.detail || view.detailOffset != 0 || view.colors != nil {
+		t.Fatalf("successful load did not reset view state: %#v", view)
+	}
+	frame := view.draw(100, 24) // same terminal size must relayout and recolor.
+	if len(view.blocks) == 0 || view.blocks[0].subject != "Nowy przedmiot" || view.colors["Nowy przedmiot"].bg == 0 {
+		t.Fatalf("replacement was not laid out at same size: %#v", view.blocks)
+	}
+	if text := timetableFrameText(frame); !strings.Contains(text, "09.11–11.11.2026") || !strings.Contains(text, "E: następny tydzień") {
+		t.Fatalf("missing interval or navigation guidance: %q", text)
+	}
+	if len(view.page()) != 3 {
+		t.Fatal("date-range window incorrectly filtered days")
+	}
+}
+
+func TestTimetableViewFailedLoadCanRetry(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := 0
+	view := &timetableView{
+		days: timetableWeek(), ctx: ctx, results: make(chan timetableLoadResult, 1),
+		load: func(context.Context, time.Time, time.Time) ([]librus.PlanDay, error) {
+			calls++
+			if calls == 1 {
+				return nil, errors.New("request failed")
+			}
+			return timetableWeek()[:2], nil
+		},
+	}
+	original := append([]librus.PlanDay(nil), view.days...)
+	if !view.startLoad(-1) {
+		t.Fatal("first load did not start")
+	}
+	waitTimetableLoad(t, view)
+	if !reflect.DeepEqual(view.days, original) || view.loading || view.loadError == "" {
+		t.Fatal("failed load changed days or hid its error")
+	}
+	if text := timetableFrameText(view.draw(100, 24)); !strings.Contains(text, "Nie udało się wczytać planu") {
+		t.Fatalf("visible error missing: %q", text)
+	}
+	if !view.startLoad(-1) {
+		t.Fatal("same navigation key could not retry")
+	}
+	waitTimetableLoad(t, view)
+	if calls != 2 || len(view.days) != 2 || view.loadError != "" {
+		t.Fatalf("retry did not apply: calls=%d days=%d error=%q", calls, len(view.days), view.loadError)
+	}
+}
+
+func TestTimetableViewCanceledLoadDoesNotBlockResult(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	results := make(chan timetableLoadResult)
+	done := make(chan struct{})
+	go func() {
+		sendTimetableLoadResult(ctx, results, timetableLoadResult{})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("canceled result sender remained blocked")
+	}
+}
+
+func TestTimetableViewCancelLoadCancelsCallback(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	started, finished := make(chan struct{}), make(chan struct{})
+	view := &timetableView{
+		days: timetableWeek(), ctx: ctx, results: make(chan timetableLoadResult, 1),
+		load: func(ctx context.Context, _, _ time.Time) ([]librus.PlanDay, error) {
+			close(started)
+			<-ctx.Done()
+			close(finished)
+			return nil, ctx.Err()
+		},
+	}
+	if !view.startLoad(1) {
+		t.Fatal("load did not start")
+	}
+	<-started
+	view.cancelLoad()
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		t.Fatal("loader did not observe cancellation")
+	}
+}
+
+func TestTimetableViewNavigationUsesCalendarDaysAcrossDST(t *testing.T) {
+	warsaw, err := time.LoadLocation("Europe/Warsaw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	monday := time.Date(2026, 3, 23, 0, 0, 0, 0, warsaw)
+	week := make([]librus.PlanDay, 7)
+	for i := range week {
+		week[i].Date = monday.AddDate(0, 0, i)
+	}
+	oneDay := []librus.PlanDay{{Date: time.Date(2026, 3, 29, 0, 0, 0, 0, warsaw)}}
+	for _, days := range [][]librus.PlanDay{oneDay, week} {
+		requested := make(chan [2]time.Time, 1)
+		view := &timetableView{
+			days: days, ctx: context.Background(), results: make(chan timetableLoadResult, 1),
+			load: func(_ context.Context, first, last time.Time) ([]librus.PlanDay, error) {
+				requested <- [2]time.Time{first, last}
+				return days, nil
+			},
+		}
+		if !view.startLoad(1) {
+			t.Fatal("navigation did not start")
+		}
+		got := <-requested
+		wantFirst, wantLast := "2026-03-30", "2026-04-05"
+		if len(days) == 1 {
+			wantFirst, wantLast = "2026-04-05", "2026-04-05"
+		}
+		if got[0].Format("2006-01-02") != wantFirst || got[1].Format("2006-01-02") != wantLast ||
+			got[0].Location() != warsaw || got[1].Location() != warsaw {
+			t.Fatalf("shifted window = %s..%s (%s, %s); want %s..%s in Warsaw", got[0], got[1], got[0].Location(), got[1].Location(), wantFirst, wantLast)
+		}
+		waitTimetableLoad(t, view)
+	}
+}
+
+func TestTimetableViewDateWindowWeekendAndLabels(t *testing.T) {
+	days := timetableWeek()[4:7]
+	days[1].Slots = [][]librus.PlanLesson{{{Subject: "Sobotnia lekcja"}}}
+	view := &timetableView{days: days}
+	if len(view.page()) != 3 || timetableInterval(days) != "06.11–08.11.2026" {
+		t.Fatalf("range page/label = %d / %q", len(view.page()), timetableInterval(days))
+	}
+	text := timetableFrameText(view.draw(100, 24))
+	if !strings.Contains(text, "Sobota") || !strings.Contains(text, "Sobotnia lekcja") || !strings.Contains(text, "Niedziela") {
+		t.Fatalf("date window filtered weekend days: %q", text)
+	}
+	week := timetableWeek()
+	week[5].Slots = [][]librus.PlanLesson{{{Subject: "Weekend"}}}
+	view.days = week
+	if len(view.page()) != 5 {
+		t.Fatalf("week page includes %d days", len(view.page()))
 	}
 }
 
