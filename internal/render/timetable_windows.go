@@ -419,7 +419,7 @@ func (v *timetableView) layout(width int) {
 				if len(events) > 0 {
 					block.width = (blockWidth - 2) / 2
 				}
-				block.lines = timetableLinesForSubject(display, block.width-2, labels)
+				block.lines = timetableLinesForSubject(display, block.width-2, labels, len(events) > 0)
 				end := y + len(block.lines) + 2
 				eventY := y
 				for index := range events {
@@ -566,7 +566,7 @@ func (v *timetableView) details(width int) []string {
 		if date := schoolText(event.Date); date != "" {
 			texts = append(texts, "Termin: "+date)
 		}
-		if when := schoolText(event.TimeFrom); when != "" {
+		if when := timetableHour(event.TimeFrom); when != "" {
 			texts = append(texts, "Godzina: "+when)
 		}
 		if block.subject != "" {
@@ -811,18 +811,27 @@ func timetableForeground(bg uint32) uint32 {
 
 func timetableLines(lesson librus.PlanLesson, width int) []timetableLine {
 	return timetableLinesForSubject(timetableDisplayLesson{lesson: lesson}, width,
-		timetableSubjectLabels([]string{lesson.Subject}))
+		timetableSubjectLabels([]string{lesson.Subject}), false)
 }
 
-func timetableLinesForSubject(display timetableDisplayLesson, width int, labels map[string]string) []timetableLine {
+func timetableLinesForSubject(display timetableDisplayLesson, width int, labels map[string]string, compact bool) []timetableLine {
+	label := func(subject string) string {
+		text := labels[timetableSubjectText(subject)]
+		if compact && utf8.RuneCountInString(text) > 7 {
+			text = string([]rune(text)[:7])
+		}
+		return text
+	}
 	lesson := display.lesson
-	title := labels[timetableSubjectText(lesson.Subject)]
+	title := label(lesson.Subject)
 	strike := 0
 	if lesson.IsCanceled {
 		strike = len(utf16.Encode([]rune(title)))
-		title += " (odwołana)"
+		if !compact {
+			title += " (odwołana)"
+		}
 	} else if display.original != nil {
-		original := labels[timetableSubjectText(display.original.Subject)]
+		original := label(display.original.Subject)
 		strike = len(utf16.Encode([]rune(original)))
 		title = original + " " + title
 	}
@@ -830,6 +839,10 @@ func timetableLinesForSubject(display timetableDisplayLesson, width int, labels 
 	from, to := schoolText(lesson.HourFrom), schoolText(lesson.HourTo)
 	var duration string
 	switch {
+	case compact:
+		if from != "" {
+			duration = timetableHour(from) + " -"
+		}
 	case from != "" && to != "":
 		duration = from + " - " + to
 	case from != "":
@@ -841,6 +854,14 @@ func timetableLinesForSubject(display timetableDisplayLesson, width int, labels 
 		lines = append(lines, timetableWrap(duration, width, 0)...)
 	}
 	return lines
+}
+
+func timetableHour(value string) string {
+	value = schoolText(value)
+	if parsed, err := time.Parse("15:04:05", value); err == nil {
+		return parsed.Format("15:04")
+	}
+	return value
 }
 
 func timetableWrap(text string, width, strike int) []timetableLine {
