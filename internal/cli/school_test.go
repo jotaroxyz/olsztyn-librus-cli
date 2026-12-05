@@ -124,6 +124,23 @@ Niedziela, 08.11.2026
 	}
 }
 
+func TestSchoolTimetableHelpControls(t *testing.T) {
+	code, out, errOut := runCLI(t, []string{"timetable", "--help"}, Deps{})
+	if code != 0 || errOut != "" {
+		t.Fatalf("help: code=%d stderr=%q", code, errOut)
+	}
+	for _, text := range []string{
+		"strzałki wybierają lekcję, Enter otwiera szczegóły, Esc zamyka okno, Q kończy widok.",
+		"PgUp/PgDn i Home/End przewijają plan; ↑ ↓ przewijają szczegóły.",
+		"--tomorrow    Pokaż tylko jutro, także w weekend.",
+		"Po przekierowaniu wejścia lub wyjścia albo przy TERM=dumb: zwykła lista lekcji.",
+	} {
+		if !strings.Contains(out, text) {
+			t.Errorf("help missing %q: %q", text, out)
+		}
+	}
+}
+
 func TestSchoolEarlyValidation(t *testing.T) {
 	for _, command := range []string{"grades", "timetable", "exams", "homework"} {
 		t.Run(command, func(t *testing.T) {

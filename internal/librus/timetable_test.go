@@ -187,6 +187,147 @@ func TestAttendanceTimetableIgnoresScheduleMetadata(t *testing.T) {
 	}
 }
 
+func TestScheduleTeachers(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, want string
+		status           int
+		cancel           bool
+		wantErr          error
+	}{
+		{name: "wrapped full numeric ID", body: `{"User":{"Id":7,"FirstName":" Anna ","LastName":" Nowak "}}`, want: "Anna Nowak"},
+		{name: "bare full string ID", body: `{"Id":"7","FirstName":" Anna ","LastName":" Nowak "}`, want: "Anna Nowak"},
+		{name: "null first name", body: `{"User":{"Id":7,"FirstName":null,"LastName":" Nowak "}}`, want: "Nowak"},
+		{name: "null last name", body: `{"Id":7,"FirstName":" Anna ","LastName":null}`, want: "Anna"},
+		{name: "missing first name", body: `{"LastName":" Nowak "}`, want: "Nowak"},
+		{name: "missing last name", body: `{"User":{"FirstName":" Anna "}}`, want: "Anna"},
+		{name: "blank first name", body: `{"FirstName":" \t ","LastName":" Nowak "}`, want: "Nowak"},
+		{name: "blank last name", body: `{"FirstName":" Anna ","LastName":" "}`, want: "Anna"},
+		{name: "controls preserved", body: `{"FirstName":" A\u001bnna ","LastName":" No\nwak "}`, want: "A\x1bnna No\nwak"},
+		{name: "blank names", body: `{"FirstName":" ","LastName":" "}`},
+		{name: "null names", body: `{"User":{"Id":7,"FirstName":null,"LastName":null}}`},
+		{name: "null user", body: `{"User":null}`},
+		{name: "missing names", body: `{"Id":7}`},
+		{name: "wrapped mismatched ID", body: `{"User":{"Id":8,"FirstName":"Wrong"}}`},
+		{name: "bare mismatched ID", body: `{"Id":"8","LastName":"Wrong"}`},
+		{name: "invalid name type", body: `{"Id":7,"FirstName":42}`},
+		{name: "malformed JSON", body: `{"User":`},
+		{name: "user error", body: `{"Status":"Error","Code":"UserNotFound"}`},
+		{name: "unavailable", status: http.StatusServiceUnavailable},
+		{name: "forbidden", status: http.StatusForbidden},
+		{name: "unauthorized", status: http.StatusUnauthorized, wantErr: ErrUnauthorized},
+		{name: "expired", status: http.StatusUnauthorized, body: `{"Status":"Error","Code":"TokenIsExpired"}`, wantErr: ErrUnauthorized},
+		{name: "canceled", cancel: true, wantErr: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var users atomic.Int32
+			c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.RequestURI() {
+				case "GET " + timetablesPath + "2026-11-02":
+					_, _ = io.WriteString(w, `{"Timetable":{
+						"Monday":[[{"Teacher":{"Id":"7","Url":"/unexpected"}}],[{"Teacher":{"Id":7}}]],
+						"Tuesday":[{"Teacher":{"Id":7}}]
+					}}`)
+				case "GET " + gatewayPrefix + "Users/7":
+					users.Add(1)
+					if tc.cancel {
+						cancel()
+						return
+					}
+					if tc.status != 0 {
+						w.WriteHeader(tc.status)
+					}
+					_, _ = io.WriteString(w, tc.body)
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
+					http.NotFound(w, r)
+				}
+			}))
+			defer closeServer()
+
+			// each call has its own cache, including failed and empty lookups.
+			for call := 1; call <= 2; call++ {
+				days, err := c.Schedule(ctx, time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC), false)
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("err = %v, want %v", err, tc.wantErr)
+				}
+				if got := users.Load(); got != int32(call) {
+					t.Errorf("user requests = %d, want %d", got, call)
+				}
+				if tc.wantErr != nil {
+					if days != nil {
+						t.Errorf("days on error = %+v, want none", days)
+					}
+					break
+				}
+				if len(days) != 7 || !reflect.DeepEqual(days[0].Slots, [][]PlanLesson{{{Teacher: tc.want}}, {{Teacher: tc.want}}}) ||
+					!reflect.DeepEqual(days[1].Slots, [][]PlanLesson{{{Teacher: tc.want}}}) {
+					t.Fatalf("days = %+v, want three lessons with teacher %q", days, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestScheduleTeacherScope(t *testing.T) {
+	var users atomic.Int32
+	c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.RequestURI() {
+		case "GET " + timetablesPath + "2026-11-02":
+			_, _ = io.WriteString(w, `{"Timetable":{
+				"Monday":[{"Teacher":{"Id":9}}],
+				"Tuesday":[
+					[{"Teacher":{"Id":7},"OrgTeacher":{"Id":8},"IsSubstitutionClass":true}],
+					[{"Teacher":null,"OrgTeacher":{"Id":8}}],
+					[{"Lesson":{"Id":7},"Subject":{"Id":7,"Name":"Historia"}}],
+					[{"Teacher":{"Url":"/unexpected"}}],
+					[{"Teacher":{"Id":null}}],
+					[{"Teacher":{"Id":""}}],
+					[{"Teacher":{"Id":"0"}}],
+					[{"Teacher":{"Id":"-7"}}],
+					[{"Teacher":{"Id":"7/../../8"}}],
+					[{"Teacher":{"Id":"https://example.invalid/Users/7"}}],
+					[{"Teacher":{"Id":" 7 "}}],
+					[{"Teacher":{"Id":1.5}}],
+					[{"Teacher":{"Id":true}}],
+					[{"Teacher":{"Id":{}}}],
+					[{"Teacher":{"Id":"18446744073709551616"}}]
+				],
+				"Wednesday":[{"Teacher":{"Id":10}}],
+				"2026-11-10":[{"Teacher":{"Id":11}}]
+			}}`)
+		case "GET " + gatewayPrefix + "Users/7":
+			users.Add(1)
+			_, _ = io.WriteString(w, `{"User":{"Id":7,"FirstName":" Anna ","LastName":" Nowak "}}`)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
+			http.NotFound(w, r)
+		}
+	}))
+	defer closeServer()
+
+	days, err := c.Schedule(context.Background(), time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC), true)
+	if err != nil || len(days) != 1 || len(days[0].Slots) != 15 {
+		t.Fatalf("days = %+v, err = %v; want 15 lessons on the selected day", days, err)
+	}
+	for i, slot := range days[0].Slots {
+		want := PlanLesson{}
+		switch i {
+		case 0:
+			want = PlanLesson{Teacher: "Anna Nowak", IsSubstitutionClass: true}
+		case 2:
+			want.Subject = "Historia"
+		}
+		if !reflect.DeepEqual(slot, []PlanLesson{want}) {
+			t.Errorf("slot %d = %+v, want %+v", i, slot, want)
+		}
+	}
+	if got := users.Load(); got != 1 {
+		t.Errorf("user requests = %d, want 1", got)
+	}
+}
+
 func TestScheduleRequestErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name                  string

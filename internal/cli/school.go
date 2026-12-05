@@ -157,7 +157,8 @@ func schoolUsage(w io.Writer, command string) {
 	case "timetable":
 		fmt.Fprintln(w, "  Bieżący tydzień od poniedziałku do piątku według czasu w Warszawie.")
 		fmt.Fprintln(w, "  --tomorrow    Pokaż tylko jutro, także w weekend.")
-		fmt.Fprintln(w, "  W terminalu: ↑ ↓, PgUp/PgDn, Home/End przewijają, Q kończy widok.")
+		fmt.Fprintln(w, "  W terminalu: strzałki wybierają lekcję, Enter otwiera szczegóły, Esc zamyka okno, Q kończy widok.")
+		fmt.Fprintln(w, "  PgUp/PgDn i Home/End przewijają plan; ↑ ↓ przewijają szczegóły.")
 		fmt.Fprintln(w, "  Po przekierowaniu wejścia lub wyjścia albo przy TERM=dumb: zwykła lista lekcji.")
 	case "exams":
 		fmt.Fprintln(w, "  Nadchodzące sprawdziany i egzaminy, włącznie z dzisiejszymi.")

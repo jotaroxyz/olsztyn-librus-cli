@@ -100,6 +100,17 @@ func TimetableView(ctx context.Context, in io.Reader, out io.Writer, days []libr
 					return err
 				}
 			}
+			if view.popup.Right > 0 {
+				// blit only the popup after RGB spans; the rest must retain true color.
+				region := view.popup
+				origin := uintptr(uint16(region.Left)) | uintptr(uint16(region.Top))<<16
+				region.Left, region.Right = region.Left+info.Window.Left, region.Right+info.Window.Left
+				region.Top, region.Bottom = region.Top+info.Window.Top, region.Bottom+info.Window.Top
+				if err := gradesConsoleCall(writeGradesBuffer, handle, uintptr(unsafe.Pointer(&frame.cells[0])),
+					size, origin, uintptr(unsafe.Pointer(&region))); err != nil {
+					return err
+				}
+			}
 			dirty = false
 		}
 		status, err := windows.WaitForSingleObject(input, 100)
@@ -131,6 +142,7 @@ func TimetableView(ctx context.Context, in io.Reader, out io.Writer, days []libr
 type timetableDisplayLesson struct {
 	lesson   librus.PlanLesson
 	original *librus.PlanLesson
+	source   int
 }
 
 func timetableDisplayLessons(slot []librus.PlanLesson) []timetableDisplayLesson {
@@ -164,7 +176,7 @@ func timetableDisplayLessons(slot []librus.PlanLesson) []timetableDisplayLesson 
 		if suppressed[i] {
 			continue
 		}
-		display := timetableDisplayLesson{lesson: lesson}
+		display := timetableDisplayLesson{lesson: lesson, source: i}
 		if original, ok := originals[i]; ok {
 			display.original = &slot[original]
 		}
@@ -183,6 +195,9 @@ type timetableBlock struct {
 	lines       []timetableLine
 	subject     string
 	canceled    bool
+	day, slot   int
+	date        time.Time
+	display     timetableDisplayLesson
 }
 
 type timetableColor struct {
@@ -241,11 +256,15 @@ func (s timetableSpan) write(screen windows.Handle, window windows.SmallRect) er
 }
 
 type timetableView struct {
-	days          []librus.PlanDay
-	blocks        []timetableBlock
-	colors        map[string]timetableColor
-	spans         []timetableSpan
-	offset, total int
+	days                                  []librus.PlanDay
+	blocks                                []timetableBlock
+	cards                                 []int
+	colors                                map[string]timetableColor
+	spans                                 []timetableSpan
+	selected, offset, detailOffset, total int
+	width, height                         int
+	detail                                bool
+	popup                                 windows.SmallRect
 }
 
 func (v *timetableView) minWidth() int {
@@ -269,7 +288,7 @@ func (v *timetableView) page() []librus.PlanDay {
 }
 
 func (v *timetableView) layout(width int) {
-	v.blocks, v.total = nil, 0
+	v.blocks, v.cards, v.total = nil, nil, 0
 	if width < v.minWidth() {
 		return
 	}
@@ -279,7 +298,7 @@ func (v *timetableView) layout(width int) {
 		left := 1 + i*(width-3)/len(days)
 		right := 1 + (i+1)*(width-3)/len(days)
 		blockWidth, y := right-left-3, 0
-		for _, slot := range day.Slots {
+		for slotIndex, slot := range day.Slots {
 			for _, display := range timetableDisplayLessons(slot) {
 				if y > 0 {
 					y++
@@ -287,8 +306,10 @@ func (v *timetableView) layout(width int) {
 				lesson := display.lesson
 				subject := timetableSubjectText(lesson.Subject)
 				lines := timetableLinesForSubject(display, blockWidth-2, labels)
+				v.cards = append(v.cards, len(v.blocks))
 				v.blocks = append(v.blocks, timetableBlock{
 					x: left + 2, y: y, width: blockWidth, lines: lines, subject: subject, canceled: lesson.IsCanceled,
+					day: i, slot: slotIndex, date: day.Date, display: display,
 				})
 				y += len(lines) + 2
 			}
@@ -300,6 +321,107 @@ func (v *timetableView) layout(width int) {
 		}
 		v.total = max(v.total, y)
 	}
+	v.selected = max(0, min(v.selected, len(v.cards)-1))
+}
+
+func (v *timetableView) reveal(visible int) {
+	if len(v.cards) == 0 || visible <= 0 {
+		return
+	}
+	block := v.blocks[v.cards[v.selected]]
+	end := block.y + len(block.lines) + 2
+	if end-block.y > visible || block.y < v.offset {
+		v.offset = block.y
+	} else if end > v.offset+visible {
+		v.offset = end - visible
+	}
+	v.offset = max(0, min(v.offset, v.total-visible))
+}
+
+func (v *timetableView) move(key uint16) {
+	if len(v.cards) == 0 {
+		return
+	}
+	current := v.blocks[v.cards[v.selected]]
+	if key == windows.VK_UP || key == windows.VK_DOWN {
+		step := 1
+		if key == windows.VK_UP {
+			step = -1
+		}
+		next := v.selected + step
+		if next >= 0 && next < len(v.cards) && v.blocks[v.cards[next]].day == current.day {
+			v.selected = next
+		}
+		return
+	}
+	center := 2*current.y + len(current.lines) + 1
+	best, bestDay, bestDistance := -1, 0, 0
+	for i, index := range v.cards {
+		block := v.blocks[index]
+		day := block.day - current.day
+		if key == windows.VK_LEFT && day >= 0 || key == windows.VK_RIGHT && day <= 0 {
+			continue
+		}
+		day = max(day, -day)
+		distance := 2*block.y + len(block.lines) + 1 - center
+		distance = max(distance, -distance)
+		if best < 0 || day < bestDay || day == bestDay && distance < bestDistance {
+			best, bestDay, bestDistance = i, day, distance
+		}
+	}
+	if best >= 0 {
+		v.selected = best
+	}
+}
+
+func (v *timetableView) details(width int) []string {
+	if len(v.cards) == 0 {
+		return nil
+	}
+	block := v.blocks[v.cards[v.selected]]
+	texts := []string{"Dzień: " + planWeekdays[block.date.Weekday()], "Data: " + block.date.Format("02.01.2006")}
+	lessons := []librus.PlanLesson{block.display.lesson}
+	if block.display.original != nil {
+		lessons = []librus.PlanLesson{*block.display.original, block.display.lesson}
+	}
+	value := func(text string) string {
+		if text = schoolText(text); text != "" {
+			return text
+		}
+		return "—"
+	}
+	for i, lesson := range lessons {
+		texts = append(texts, "")
+		if len(lessons) == 2 {
+			label := "Lekcja pierwotna:"
+			if i == 1 {
+				label = "Zastępstwo:"
+			}
+			texts = append(texts, label)
+		}
+		status := "planowa"
+		if lesson.IsCanceled {
+			status = "odwołana"
+		}
+		if lesson.IsSubstitutionClass {
+			if lesson.IsCanceled {
+				status += ", zastępstwo"
+			} else {
+				status = "zastępstwo"
+			}
+		}
+		texts = append(texts, "Przedmiot: "+timetableSubjectText(lesson.Subject),
+			"Nr lekcji: "+value(string(lesson.LessonNo)),
+			"Godziny: "+value(lesson.HourFrom)+" – "+value(lesson.HourTo),
+			"Sala: "+value(lesson.Room), "Nauczyciel: "+value(lesson.Teacher), "Status: "+status)
+	}
+	var lines []string
+	for _, text := range texts {
+		for _, line := range timetableWrap(text, width, 0) {
+			lines = append(lines, line.text)
+		}
+	}
+	return lines
 }
 
 const timetableShortSubjectLimit = 15
@@ -551,16 +673,49 @@ func (v *timetableView) handle(event gradesInput, width, height int) (bool, bool
 	if key == 'Q' {
 		return true, false
 	}
+	if key == windows.VK_ESCAPE {
+		if v.detail {
+			v.detail, v.detailOffset = false, 0
+			return false, true
+		}
+		return false, false
+	}
 	if width < v.minWidth() || height < 14 {
 		return false, false
 	}
-	previous := v.offset
+	if v.detail {
+		previous := v.detailOffset
+		visible := height - 8
+		switch key {
+		case windows.VK_UP:
+			v.detailOffset--
+		case windows.VK_DOWN:
+			v.detailOffset++
+		case windows.VK_PRIOR:
+			v.detailOffset -= visible
+		case windows.VK_NEXT:
+			v.detailOffset += visible
+		case windows.VK_HOME:
+			v.detailOffset = 0
+		case windows.VK_END:
+			v.detailOffset = len(v.details(min(width-4, 76) - 4))
+		default:
+			return false, false
+		}
+		v.detailOffset = max(0, min(v.detailOffset, len(v.details(min(width-4, 76)-4))-visible))
+		return false, previous != v.detailOffset
+	}
+	previous, selected := v.offset, v.selected
 	visible := height - 10
 	switch key {
-	case windows.VK_UP:
-		v.offset--
-	case windows.VK_DOWN:
-		v.offset++
+	case windows.VK_LEFT, windows.VK_RIGHT, windows.VK_UP, windows.VK_DOWN:
+		v.move(key)
+		v.reveal(visible)
+	case windows.VK_RETURN:
+		if len(v.cards) > 0 {
+			v.detail, v.detailOffset = true, 0
+			return false, true
+		}
 	case windows.VK_PRIOR:
 		v.offset -= visible
 	case windows.VK_NEXT:
@@ -573,11 +728,13 @@ func (v *timetableView) handle(event gradesInput, width, height int) (bool, bool
 		return false, false
 	}
 	v.offset = max(0, min(v.offset, v.total-visible))
-	return false, previous != v.offset
+	return false, previous != v.offset || selected != v.selected
 }
 
 func (v *timetableView) draw(width, height int) gradesFrame {
-	v.spans = nil
+	v.spans, v.popup = nil, windows.SmallRect{}
+	resized := width != v.width || height != v.height
+	v.width, v.height = width, height
 	frame := gradesFrame{width: width, height: height, cells: make([]gradesChar, width*height)}
 	frame.fill(0, 0, width, height, gradesChar{char: ' ', attributes: 0x07})
 	heading := uint16(0x0b)
@@ -595,7 +752,10 @@ func (v *timetableView) draw(width, height int) gradesFrame {
 		frame.text(1, 2, fmt.Sprintf("Powiększ terminal: %d × 14.", v.minWidth()), heading, width-2)
 		return frame
 	}
-	v.layout(width)
+	if resized {
+		v.layout(width)
+		v.reveal(height - 10)
+	}
 	if v.colors == nil {
 		v.colors = timetableSubjectColors(timetableSubjects(v.days))
 	}
@@ -652,10 +812,27 @@ func (v *timetableView) draw(width, height int) gradesFrame {
 			}
 		}
 	}
+	if len(v.cards) > 0 {
+		block := v.blocks[v.cards[v.selected]]
+		start := max(contentTop, contentTop+block.y-v.offset)
+		end := min(bottom, contentTop+block.y+len(block.lines)+2-v.offset)
+		if start < end {
+			y := (start + end - 1) / 2
+			frame.text(block.x-1, y, "▶", heading, 1)
+			frame.text(block.x+block.width, y, "◀", heading, 1)
+		}
+	}
 	if len(days) == 0 {
 		frame.text(1, contentTop, "Brak lekcji.", 0x07, width-2)
 	}
-	controls := "↑ ↓ PgUp PgDn Home End: przewiń"
+	controls := "↑ ↓ ← →: wybierz   Enter: szczegóły   PgUp/PgDn Home/End: przewiń"
+	if width < 80 {
+		controls = "↑↓←→: wybierz Enter: szczegóły"
+		frame.text(1, height-1, "PgUp/PgDn Home/End: przewiń", heading, width-2)
+	}
 	frame.text(1, height-2, controls, heading, width-2)
+	if v.detail && len(v.cards) > 0 {
+		v.detailOffset, v.popup = frame.popup("Szczegóły lekcji", v.details(min(width-4, 76)-4), v.detailOffset, heading)
+	}
 	return frame
 }

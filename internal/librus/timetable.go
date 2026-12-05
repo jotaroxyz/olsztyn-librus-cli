@@ -17,6 +17,7 @@ type PlanLesson struct {
 	LessonNo            FlexID
 	HourFrom, HourTo    string
 	Subject, Room       string
+	Teacher             string
 	IsCanceled          bool
 	IsSubstitutionClass bool
 }
@@ -25,6 +26,7 @@ type planEntry struct {
 	LessonNo            FlexID
 	HourFrom, HourTo    string
 	Subject             Subject
+	Teacher             ID
 	IsCanceled          bool
 	IsSubstitutionClass bool
 	Classroom           struct{ Name, Symbol string }
@@ -76,6 +78,7 @@ func (c *Client) Schedule(ctx context.Context, day time.Time, oneDay bool) ([]Pl
 	}
 
 	var names map[FlexID]string
+	teachers := make(map[FlexID]string)
 	lookedUp := false
 	for i, slots := range entries {
 		for _, slot := range slots {
@@ -95,13 +98,33 @@ func (c *Client) Schedule(ctx context.Context, day time.Time, oneDay bool) ([]Pl
 					}
 					name = names[id]
 				}
+				teacherID := entry.Teacher.Id
+				teacher, cached := teachers[teacherID]
+				if teacherID != "" && !cached {
+					user, err := apiGradeDetail(c, ctx, "Users", "User", teacherID, func(user gradeUser) bool {
+						return (user.Id == "" || user.Id == teacherID) && (user.FirstName != nil || user.LastName != nil)
+					})
+					if fatal := enrichmentError(ctx, err); fatal != nil {
+						return nil, fatal
+					}
+					if err == nil {
+						var parts []string
+						for _, name := range []*string{user.FirstName, user.LastName} {
+							if name != nil && strings.TrimSpace(*name) != "" {
+								parts = append(parts, strings.TrimSpace(*name))
+							}
+						}
+						teacher = strings.Join(parts, " ")
+					}
+					teachers[teacherID] = teacher
+				}
 				room := strings.TrimSpace(entry.Classroom.Name)
 				if room == "" {
 					room = strings.TrimSpace(entry.Classroom.Symbol)
 				}
 				lessons = append(lessons, PlanLesson{
 					LessonNo: entry.LessonNo, HourFrom: entry.HourFrom, HourTo: entry.HourTo,
-					Subject: name, Room: room, IsCanceled: entry.IsCanceled, IsSubstitutionClass: entry.IsSubstitutionClass,
+					Subject: name, Room: room, Teacher: teacher, IsCanceled: entry.IsCanceled, IsSubstitutionClass: entry.IsSubstitutionClass,
 				})
 			}
 			if len(lessons) != 0 {

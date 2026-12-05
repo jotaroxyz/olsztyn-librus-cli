@@ -275,10 +275,19 @@ func checkTimetableSpans(t *testing.T, view *timetableView, frame gradesFrame) {
 	}
 	total := 0
 	for i, block := range view.blocks {
-		for y := max(6, 6+block.y-view.offset); y < min(frame.height-4, 6+block.y+len(block.lines)+2-view.offset); y++ {
-			for _, x := range []int{block.x - 1, block.x + block.width} {
-				if cell := frame.cells[y*frame.width+x]; cell.char != ' ' || cell.attributes != 0x07 {
-					t.Fatalf("side margin is not neutral at %d,%d: %#v", x, y, cell)
+		start := max(6, 6+block.y-view.offset)
+		end := min(frame.height-4, 6+block.y+len(block.lines)+2-view.offset)
+		for y := start; y < end; y++ {
+			for side, x := range []int{block.x - 1, block.x + block.width} {
+				want := gradesChar{char: ' ', attributes: 0x07}
+				if len(view.cards) > 0 && i == view.cards[view.selected] && y == (start+end-1)/2 {
+					want = gradesChar{char: []uint16{'▶', '◀'}[side], attributes: 0x0b}
+					if _, noColor := os.LookupEnv("NO_COLOR"); noColor {
+						want.attributes = 0x0f
+					}
+				}
+				if cell := frame.cells[y*frame.width+x]; cell != want {
+					t.Fatalf("side margin at %d,%d: %#v; want %#v", x, y, cell, want)
 				}
 				for _, span := range view.spans {
 					if span.y == y && span.x <= x && x < span.x+len(utf16.Encode([]rune(span.text))) {
@@ -405,9 +414,8 @@ func TestTimetableViewScrollingResizeAndInput(t *testing.T) {
 		key  uint16
 		want int
 	}{
-		{windows.VK_DOWN, 1}, {windows.VK_UP, 0}, {windows.VK_UP, 0},
 		{windows.VK_NEXT, 8}, {windows.VK_PRIOR, 0},
-		{windows.VK_END, view.total - 8}, {windows.VK_DOWN, view.total - 8},
+		{windows.VK_END, view.total - 8}, {windows.VK_NEXT, view.total - 8},
 		{windows.VK_HOME, 0},
 	} {
 		view.handle(timetableKey(tt.key), 80, 18)
@@ -459,7 +467,7 @@ func TestTimetableViewScrollingResizeAndInput(t *testing.T) {
 			t.Fatalf("Q did not exit at %v", size)
 		}
 	}
-	for _, event := range []gradesInput{{}, {kind: windows.MOUSE_EVENT}, {kind: windows.WINDOW_BUFFER_SIZE_EVENT}, timetableKey(windows.VK_RETURN)} {
+	for _, event := range []gradesInput{{}, {kind: windows.MOUSE_EVENT}, {kind: windows.WINDOW_BUFFER_SIZE_EVENT}, timetableKey('X')} {
 		if quit, changed := view.handle(event, 80, 18); quit || changed {
 			t.Fatalf("unexpected input handled: %#v", event)
 		}
@@ -470,9 +478,9 @@ func TestTimetableViewScrollingResizeAndInput(t *testing.T) {
 		t.Fatal("key release handled")
 	}
 	view.handle(timetableKey(windows.VK_END), 80, 18)
-	previous := view.offset
-	if quit, changed := view.handle(timetableKey(windows.VK_RIGHT), 80, 18); quit || changed || view.offset != previous {
-		t.Fatal("right changed the weekly view")
+	selected := view.selected
+	if quit, _ := view.handle(timetableKey(windows.VK_RIGHT), 80, 18); quit || view.selected != selected || view.offset != 0 {
+		t.Fatal("navigation did not reveal the same selected lesson at a day boundary")
 	}
 }
 
@@ -509,6 +517,8 @@ func TestTimetableViewSmallEmptyAndNoColor(t *testing.T) {
 		{timetableWeek(), 79, 14, "80 × 14"},
 		{timetableWeek(), 80, 13, "80 × 14"},
 		{timetableWeek()[:1], 40, 13, "32 × 14"},
+		{timetableWeek()[:1], 32, 14, "Enter: szczegóły"},
+		{timetableWeek()[:1], 32, 14, "PgUp/PgDn Home/End: przewiń"},
 		{nil, 80, 14, "Brak lekcji."},
 	} {
 		view := &timetableView{days: tt.days}
@@ -767,5 +777,392 @@ func TestTimetablePairLabelsIncludeBothSubjects(t *testing.T) {
 	view.layout(40)
 	if len(view.blocks) != 1 || view.blocks[0].lines[0] != (timetableLine{text: "MSTO MSTA", strike: 4}) {
 		t.Fatalf("paired labels did not disambiguate both subjects: %#v", view.blocks)
+	}
+}
+
+func TestTimetableSparseNavigationAndSourceIdentity(t *testing.T) {
+	days := timetableWeek()
+	days[1].Slots = [][]librus.PlanLesson{nil, {
+		{Subject: "Powtórzony", Room: "pierwsza"},
+		{Room: "nieznany"},
+		{Subject: "Powtórzony", Room: "druga"},
+	}}
+	days[3].Slots = [][]librus.PlanLesson{{{Subject: "D1"}, {Subject: "D2"}, {Subject: "D3"}}}
+	days[4].Slots = [][]librus.PlanLesson{{{Subject: "Piątek"}}}
+	days[5].Slots = [][]librus.PlanLesson{{{Subject: "Weekend"}}}
+	view := &timetableView{days: days}
+	view.draw(120, 30)
+	if len(view.cards) != 7 || view.cards[0] == 0 {
+		t.Fatalf("real-card projection includes placeholders or weekends: %v", view.cards)
+	}
+	for _, tt := range []struct {
+		key         uint16
+		day, source int
+	}{
+		{windows.VK_UP, 1, 0}, {windows.VK_LEFT, 1, 0},
+		{windows.VK_DOWN, 1, 1}, {windows.VK_DOWN, 1, 2}, {windows.VK_DOWN, 1, 2},
+		{windows.VK_RIGHT, 3, 2}, {windows.VK_DOWN, 3, 2},
+		{windows.VK_RIGHT, 4, 0}, {windows.VK_RIGHT, 4, 0},
+		{windows.VK_UP, 4, 0}, {windows.VK_DOWN, 4, 0},
+		{windows.VK_LEFT, 3, 0}, {windows.VK_LEFT, 1, 0},
+	} {
+		if quit, _ := view.handle(timetableKey(tt.key), 120, 30); quit {
+			t.Fatal("navigation quit")
+		}
+		block := view.blocks[view.cards[view.selected]]
+		if block.day != tt.day || block.display.source != tt.source || block.date != days[tt.day].Date {
+			t.Fatalf("key=%d selected=%d block=%#v; want day=%d source=%d", tt.key, view.selected, block, tt.day, tt.source)
+		}
+		if tt.day == 1 && (block.slot != 1 || block.display.lesson != days[1].Slots[1][tt.source]) {
+			t.Fatalf("same-slot lesson facts lost: %#v", block)
+		}
+		if tt.day == 1 && tt.source == 1 && block.subject != "Nieznany przedmiot" {
+			t.Fatal("real unknown subject was skipped")
+		}
+	}
+	for _, days := range [][]librus.PlanDay{nil, timetableWeek()} {
+		empty := &timetableView{days: days}
+		empty.draw(80, 14)
+		for _, key := range []uint16{windows.VK_UP, windows.VK_DOWN, windows.VK_LEFT, windows.VK_RIGHT, windows.VK_RETURN, windows.VK_ESCAPE} {
+			if quit, changed := empty.handle(timetableKey(key), 80, 14); quit || changed || empty.detail || len(empty.cards) != 0 {
+				t.Fatalf("empty timetable handled key=%d", key)
+			}
+		}
+	}
+}
+
+func TestTimetableHorizontalNavigationCenterTie(t *testing.T) {
+	view := &timetableView{
+		blocks: []timetableBlock{
+			{day: 0, y: 4, lines: make([]timetableLine, 1)},
+			{day: 2, y: 0, lines: make([]timetableLine, 1)},
+			{day: 2, y: 8, lines: make([]timetableLine, 1)},
+			{day: 4, y: 4, lines: make([]timetableLine, 1)},
+		},
+		cards: []int{0, 1, 2, 3},
+	}
+	view.move(windows.VK_RIGHT)
+	if view.selected != 1 {
+		t.Fatalf("equal centers did not prefer earlier card in nearest populated day: %d", view.selected)
+	}
+	view.selected = 3
+	view.move(windows.VK_LEFT)
+	if view.selected != 1 {
+		t.Fatalf("left tie did not prefer earlier card: %d", view.selected)
+	}
+	view.blocks[2].y = 7
+	view.selected = 0
+	view.move(windows.VK_RIGHT)
+	if view.selected != 2 {
+		t.Fatalf("nearest vertical center lost: %d", view.selected)
+	}
+	view.blocks[0].y, view.blocks[0].lines = 0, make([]timetableLine, 9)
+	view.blocks[2].y = 4
+	view.selected = 0
+	view.move(windows.VK_RIGHT)
+	if view.selected != 2 {
+		t.Fatalf("navigation used top edges instead of centers of unequal-height cards: %d", view.selected)
+	}
+}
+
+func TestTimetableSelectionSurvivesReflow(t *testing.T) {
+	days := timetableWeek()
+	days[1].Slots = [][]librus.PlanLesson{
+		{{Subject: "AB😀C😀DEFGHIJKL", HourFrom: "08:00", HourTo: "08:45"}, {Subject: "Powtórzony", Room: "A"}},
+		{{Subject: "Powtórzony", Room: "B"}},
+	}
+	days[4].Slots = [][]librus.PlanLesson{{{Subject: "Powtórzony", Room: "C"}}}
+	view := &timetableView{days: days}
+	view.draw(80, 18)
+	view.handle(timetableKey(windows.VK_DOWN), 80, 18)
+	view.handle(timetableKey(windows.VK_DOWN), 80, 18)
+	original := view.blocks[view.cards[view.selected]]
+	if view.selected != 2 || original.display.lesson.Room != "B" {
+		t.Fatal("fixture did not select the second repeated subject")
+	}
+	reflowed := false
+	for _, size := range [][2]int{{160, 30}, {80, 14}, {79, 14}, {80, 13}, {120, 22}, {1, 1}, {80, 18}} {
+		view.draw(size[0], size[1])
+		block := view.blocks[view.cards[view.selected]]
+		if view.selected != 2 || block.day != original.day || block.date != original.date || block.slot != original.slot || block.display != original.display {
+			t.Fatalf("resize=%v changed selected source: %#v", size, block)
+		}
+		reflowed = reflowed || block.y != original.y
+		if size[0] >= 80 && size[1] >= 14 {
+			visible := size[1] - 10
+			if block.y < view.offset || block.y+len(block.lines)+2 > view.offset+visible {
+				t.Fatalf("resize=%v did not reveal focus: offset=%d block=%#v", size, view.offset, block)
+			}
+		}
+	}
+	if !reflowed {
+		t.Fatal("fixture did not reflow")
+	}
+	first := &view.blocks[0]
+	view.draw(80, 18)
+	if first != &view.blocks[0] {
+		t.Fatal("ordinary draw rebuilt layout")
+	}
+}
+
+func TestTimetableTallFocusAndManualScrollStayStable(t *testing.T) {
+	days := timetableWeek()[:1]
+	days[0].Slots = [][]librus.PlanLesson{{{Subject: "Pierwszy"}, {Subject: "Wysoki", HourFrom: strings.Repeat("08:00😀", 30)}}}
+	view := &timetableView{days: days}
+	view.draw(32, 14)
+	view.handle(timetableKey(windows.VK_DOWN), 32, 14)
+	block := view.blocks[view.cards[view.selected]]
+	if len(block.lines)+2 <= 4 || view.offset != block.y {
+		t.Fatalf("tall card was not top-anchored: offset=%d block=%#v", view.offset, block)
+	}
+	for i := 0; i < 5; i++ {
+		view.draw(32, 14)
+		view.handle(timetableKey(windows.VK_DOWN), 32, 14)
+		if view.offset != block.y || view.selected != 1 {
+			t.Fatalf("tall reveal oscillated: offset=%d selected=%d", view.offset, view.selected)
+		}
+	}
+	view.handle(timetableKey(windows.VK_NEXT), 32, 14)
+	manual := view.offset
+	if manual != block.y+4 {
+		t.Fatalf("page scroll offset=%d; want %d", manual, block.y+4)
+	}
+	for i := 0; i < 3; i++ {
+		view.draw(32, 14)
+		if view.offset != manual {
+			t.Fatal("draw undid manual scrolling")
+		}
+	}
+	overview := view.draw(32, 14)
+	view.handle(timetableKey(windows.VK_RETURN), 32, 14)
+	view.draw(32, 14)
+	view.handle(timetableKey(windows.VK_ESCAPE), 32, 14)
+	if view.offset != manual || !reflect.DeepEqual(view.draw(32, 14), overview) {
+		t.Fatal("popup changed manually scrolled overview")
+	}
+	view.draw(40, 16)
+	block = view.blocks[view.cards[view.selected]]
+	if view.offset != block.y {
+		t.Fatalf("actual resize did not re-anchor tall focus: offset=%d y=%d", view.offset, block.y)
+	}
+	for i := 0; i < 3; i++ {
+		view.draw(40, 16)
+		if view.offset != block.y {
+			t.Fatal("tall card moved after resize")
+		}
+	}
+}
+
+func TestTimetablePopupFullSanitizedPairFacts(t *testing.T) {
+	old := librus.PlanLesson{
+		LessonNo: "\x1b3", Subject: "Matematyka\n stosowana\t zawodowa 😀", HourFrom: "\x0008:00", HourTo: " 08:45\t",
+		Room: " A\n12\x7f", Teacher: "\x1bAnna\n Żółć 😀", IsCanceled: true,
+	}
+	// pairing uses raw slot identity, while every displayed value is sanitized.
+	next := old
+	next.Subject, next.Room, next.Teacher = "Fizyka\n doświadczalna zawodowa 😀", "B\t24", "Jan\x00 Kowalski"
+	next.IsCanceled, next.IsSubstitutionClass = false, true
+	for _, slot := range [][]librus.PlanLesson{{old, next}, {next, old}} {
+		days := timetableWeek()[:1]
+		days[0].Slots = [][]librus.PlanLesson{nil, slot}
+		view := &timetableView{days: days}
+		view.draw(32, 14)
+		if len(view.cards) != 1 {
+			t.Fatalf("pair is not one selectable card: %v", view.cards)
+		}
+		block := view.blocks[view.cards[0]]
+		if block.slot != 1 || slot[block.display.source] != next || block.display.original == nil || *block.display.original != old {
+			t.Fatalf("pair source identity lost: %#v", block)
+		}
+		if quit, changed := view.handle(timetableKey(windows.VK_RETURN), 32, 14); quit || !changed || !view.detail {
+			t.Fatal("Enter did not open pair details")
+		}
+		texts := view.details(200)
+		text := strings.Join(texts, "\n")
+		for _, want := range []string{
+			"Dzień: Poniedziałek", "Data: 02.11.2026", "Lekcja pierwotna:", "Zastępstwo:",
+			"Przedmiot: Matematyka stosowana zawodowa 😀", "Przedmiot: Fizyka doświadczalna zawodowa 😀",
+			"Nr lekcji: 3", "Godziny: 08:00 – 08:45", "Sala: A 12", "Sala: B 24",
+			"Nauczyciel: Anna Żółć 😀", "Nauczyciel: Jan Kowalski", "Status: odwołana", "Status: zastępstwo",
+		} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("missing %q in details: %q", want, text)
+			}
+		}
+		if strings.Index(text, "Lekcja pierwotna:") > strings.Index(text, "Zastępstwo:") {
+			t.Fatal("original facts do not precede replacement facts")
+		}
+		wrapped := view.details(24)
+		for _, line := range wrapped {
+			if len(utf16.Encode([]rune(line))) > 24 {
+				t.Fatalf("popup line overflow: %q", line)
+			}
+			for _, r := range line {
+				if unicode.IsControl(r) || r == unicode.ReplacementChar || r == '…' {
+					t.Fatalf("unsafe or clipped popup line: %q", line)
+				}
+			}
+		}
+		if strings.ReplaceAll(strings.Join(wrapped, ""), " ", "") != strings.ReplaceAll(strings.Join(texts, ""), " ", "") {
+			t.Fatal("popup wrapping lost full facts")
+		}
+	}
+}
+
+func TestTimetablePopupMissingFactsAndStatus(t *testing.T) {
+	for _, tt := range []struct {
+		canceled, substitute bool
+		status               string
+	}{
+		{false, false, "planowa"}, {true, false, "odwołana"},
+		{false, true, "zastępstwo"}, {true, true, "odwołana, zastępstwo"},
+	} {
+		days := timetableWeek()[:1]
+		days[0].Slots = [][]librus.PlanLesson{{{Subject: "\x00\n", Room: "\x1b\t", Teacher: "\x7f\n", IsCanceled: tt.canceled, IsSubstitutionClass: tt.substitute}}}
+		view := &timetableView{days: days}
+		view.draw(32, 14)
+		text := strings.Join(view.details(100), "\n")
+		for _, want := range []string{"Przedmiot: Nieznany przedmiot", "Nr lekcji: —", "Godziny: — – —", "Sala: —", "Nauczyciel: —", "Status: " + tt.status} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("missing %q: %q", want, text)
+			}
+		}
+	}
+}
+
+func TestTimetablePopupScrollCloseResizeAndQuit(t *testing.T) {
+	days := timetableWeek()[:1]
+	for i := 0; i < 5; i++ {
+		days[0].Slots = append(days[0].Slots, []librus.PlanLesson{{Subject: "Długi przedmiot zawodowy", Teacher: strings.Repeat("Zażółć 😀 ", 60)}})
+	}
+	view := &timetableView{days: days}
+	view.draw(32, 14)
+	view.handle(timetableKey(windows.VK_DOWN), 32, 14)
+	view.handle(timetableKey(windows.VK_END), 32, 14)
+	overview := view.draw(32, 14)
+	selected, offset := view.selected, view.offset
+	view.handle(timetableKey(windows.VK_RETURN), 32, 14)
+	frame := view.draw(32, 14)
+	if view.popup.Right == 0 || !strings.Contains(timetableFrameText(frame), "Szczegóły lekcji") {
+		t.Fatal("popup missing")
+	}
+	limit := len(view.details(24)) - 6
+	for _, tt := range []struct {
+		key  uint16
+		want int
+	}{
+		{windows.VK_UP, 0}, {windows.VK_DOWN, 1}, {windows.VK_NEXT, 7},
+		{windows.VK_PRIOR, 1}, {windows.VK_HOME, 0}, {windows.VK_END, limit},
+		{windows.VK_DOWN, limit}, {windows.VK_NEXT, limit}, {windows.VK_UP, limit - 1},
+	} {
+		view.handle(timetableKey(tt.key), 32, 14)
+		view.draw(32, 14)
+		if view.detailOffset != tt.want || view.selected != selected || view.offset != offset {
+			t.Fatalf("popup key=%d detailOffset=%d; want %d, selected=%d offset=%d", tt.key, view.detailOffset, tt.want, view.selected, view.offset)
+		}
+	}
+	for _, key := range []uint16{windows.VK_LEFT, windows.VK_RIGHT, windows.VK_RETURN} {
+		if quit, changed := view.handle(timetableKey(key), 32, 14); quit || changed {
+			t.Fatalf("popup handled unrelated key=%d", key)
+		}
+	}
+	view.handle(timetableKey(windows.VK_ESCAPE), 32, 14)
+	if view.detail || view.selected != selected || view.offset != offset || !reflect.DeepEqual(view.draw(32, 14), overview) || view.popup.Right != 0 {
+		t.Fatal("closing popup did not restore identical overview")
+	}
+	view.handle(timetableKey(windows.VK_RETURN), 32, 14)
+	view.handle(timetableKey(windows.VK_END), 32, 14)
+	view.draw(80, 24)
+	if !view.detail || view.selected != selected || view.detailOffset > max(0, len(view.details(72))-16) {
+		t.Fatal("popup resize changed selection or failed to clamp scrolling")
+	}
+	if quit, _ := view.handle(timetableKey('Q'), 80, 24); !quit {
+		t.Fatal("Q did not quit popup")
+	}
+	view.draw(1, 1)
+	if view.popup.Right != 0 || len(view.spans) != 0 {
+		t.Fatal("small terminal retained popup or RGB overlays")
+	}
+	if quit, _ := view.handle(timetableKey('Q'), 1, 1); !quit {
+		t.Fatal("Q did not quit popup in small terminal")
+	}
+	if _, changed := view.handle(timetableKey(windows.VK_ESCAPE), 1, 1); !changed || view.detail || view.selected != selected {
+		t.Fatal("Escape did not close popup in small terminal")
+	}
+}
+
+func TestTimetableFocusAndOpaquePopupComposeWithRGB(t *testing.T) {
+	for _, noColor := range []bool{false, true} {
+		t.Run(fmt.Sprint(noColor), func(t *testing.T) {
+			t.Setenv("NO_COLOR", "")
+			if !noColor {
+				if err := os.Unsetenv("NO_COLOR"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			days := timetableWeek()
+			for i := 0; i < 5; i++ {
+				days[i].Slots = [][]librus.PlanLesson{{{Subject: "AB😀C😀DEFGHIJKL", IsCanceled: true}, {Subject: "Drugi"}}}
+			}
+			view := &timetableView{days: days}
+			overview := view.draw(160, 24)
+			composed := gradesFrame{width: overview.width, height: overview.height, cells: append([]gradesChar(nil), overview.cells...)}
+			for _, span := range view.spans {
+				composed.text(span.x, span.y, span.text, 0x4f, len(utf16.Encode([]rune(span.text))))
+			}
+			focus := 0
+			for i, cell := range overview.cells {
+				if cell.char == '▶' || cell.char == '◀' {
+					focus++
+					if composed.cells[i] != cell {
+						t.Fatal("RGB/strike overlay erased focus glyph")
+					}
+				}
+			}
+			if focus != 2 {
+				t.Fatalf("visible focus glyphs=%d; want 2", focus)
+			}
+			view.handle(timetableKey(windows.VK_RETURN), 160, 24)
+			frame := view.draw(160, 24)
+			composed.cells = append(composed.cells[:0], frame.cells...)
+			rect := view.popup
+			overlaps, outside := 0, 0
+			for _, span := range view.spans {
+				composed.text(span.x, span.y, span.text, 0x4f, len(utf16.Encode([]rune(span.text))))
+				for i := range utf16.Encode([]rune(span.text)) {
+					x, y := span.x+i, span.y
+					if x >= int(rect.Left) && x <= int(rect.Right) && y >= int(rect.Top) && y <= int(rect.Bottom) {
+						overlaps++
+					} else {
+						outside++
+					}
+				}
+			}
+			if overlaps == 0 || outside == 0 {
+				t.Fatal("fixture must exercise overlays both inside and outside popup")
+			}
+			// production blits this rectangle last, without repainting RGB outside it.
+			for y := int(rect.Top); y <= int(rect.Bottom); y++ {
+				start, end := y*frame.width+int(rect.Left), y*frame.width+int(rect.Right)+1
+				copy(composed.cells[start:end], frame.cells[start:end])
+			}
+			for y := int(rect.Top); y <= int(rect.Bottom); y++ {
+				for x := int(rect.Left); x <= int(rect.Right); x++ {
+					if composed.cells[y*frame.width+x] != frame.cells[y*frame.width+x] {
+						t.Fatalf("popup is not opaque at %d,%d", x, y)
+					}
+				}
+			}
+			for _, span := range view.spans {
+				for i := range utf16.Encode([]rune(span.text)) {
+					x, y := span.x+i, span.y
+					if x < int(rect.Left) || x > int(rect.Right) || y < int(rect.Top) || y > int(rect.Bottom) {
+						if composed.cells[y*frame.width+x].attributes != 0x4f {
+							t.Fatalf("final popup blit repainted RGB outside popup at %d,%d", x, y)
+						}
+					}
+				}
+			}
+		})
 	}
 }

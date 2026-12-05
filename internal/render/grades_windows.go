@@ -608,29 +608,31 @@ func (v *gradesView) draw(width, height int) gradesFrame {
 	frame.text(1, height-2, "↑ ↓ ← →: wybierz   Enter: szczegóły   Q: wyjdź", heading, width-2)
 
 	if v.detail && len(v.boxes) > 0 {
-		popupWidth := min(width-4, 76)
-		popupHeight := height - 2
-		x, y := (width-popupWidth)/2, 1
-		innerWidth := popupWidth - 4
-		lines := v.details(innerWidth)
-		bodyRows := max(1, popupHeight-6)
-		v.detailOffset = max(0, min(v.detailOffset, len(lines)-bodyRows))
-		white := uint16(0x0f)
-		frame.fill(x+1, y+1, popupWidth-2, popupHeight-2, gradesChar{char: ' ', attributes: 0x07})
-		for row := 0; row < popupHeight; row++ {
-			frame.text(x, y+row, "│", white, 1)
-			frame.text(x+popupWidth-1, y+row, "│", white, 1)
-		}
-		frame.text(x, y, "┌"+strings.Repeat("─", popupWidth-2)+"┐", white, popupWidth)
-		frame.text(x, y+popupHeight-1, "└"+strings.Repeat("─", popupWidth-2)+"┘", white, popupWidth)
 		grade := v.rows[v.boxes[v.selected].grade]
 		header := "Szczegóły oceny · " + gradeSubject(grade.Name, grade.SubjectID)
-		frame.text(x+2, y+1, header, heading, popupWidth-4)
-		frame.text(x, y+2, "├"+strings.Repeat("─", popupWidth-2)+"┤", white, popupWidth)
-		for i, line := range lines[v.detailOffset:min(len(lines), v.detailOffset+bodyRows)] {
-			frame.text(x+2, y+3+i, line, 0x07, innerWidth)
-		}
-		frame.text(x+2, y+popupHeight-2, "Esc: zamknij   ↑ ↓: przewiń   Q: wyjdź", heading, popupWidth-4)
+		v.detailOffset, _ = frame.popup(header, v.details(min(width-4, 76)-4), v.detailOffset, heading)
 	}
 	return frame
+}
+
+func (frame gradesFrame) popup(header string, lines []string, offset int, heading uint16) (int, windows.SmallRect) {
+	popupWidth, popupHeight := min(frame.width-4, 76), frame.height-2
+	x, y := (frame.width-popupWidth)/2, 1
+	innerWidth, bodyRows := popupWidth-4, max(1, popupHeight-6)
+	offset = max(0, min(offset, len(lines)-bodyRows))
+	white := uint16(0x0f)
+	frame.fill(x+1, y+1, popupWidth-2, popupHeight-2, gradesChar{char: ' ', attributes: 0x07})
+	for row := 0; row < popupHeight; row++ {
+		frame.text(x, y+row, "│", white, 1)
+		frame.text(x+popupWidth-1, y+row, "│", white, 1)
+	}
+	frame.text(x, y, "┌"+strings.Repeat("─", popupWidth-2)+"┐", white, popupWidth)
+	frame.text(x, y+popupHeight-1, "└"+strings.Repeat("─", popupWidth-2)+"┘", white, popupWidth)
+	frame.text(x+2, y+1, header, heading, innerWidth)
+	frame.text(x, y+2, "├"+strings.Repeat("─", popupWidth-2)+"┤", white, popupWidth)
+	for i, line := range lines[offset:min(len(lines), offset+bodyRows)] {
+		frame.text(x+2, y+3+i, line, 0x07, innerWidth)
+	}
+	frame.text(x+2, y+popupHeight-2, "Esc: zamknij   ↑ ↓: przewiń   Q: wyjdź", heading, innerWidth)
+	return offset, windows.SmallRect{Left: int16(x), Top: int16(y), Right: int16(x + popupWidth - 1), Bottom: int16(y + popupHeight - 1)}
 }

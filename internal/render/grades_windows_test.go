@@ -440,3 +440,24 @@ func TestGradesKeyboardOnlyAndEnter(t *testing.T) {
 		t.Fatal("Q did not exit the TUI")
 	}
 }
+
+func TestGradesPopupPainterBoundsAndClamping(t *testing.T) {
+	for _, size := range [][2]int{{32, 14}, {80, 20}, {160, 24}} {
+		frame := gradesFrame{width: size[0], height: size[1], cells: make([]gradesChar, size[0]*size[1])}
+		background := gradesChar{char: 'X', attributes: 0x4f}
+		frame.fill(0, 0, frame.width, frame.height, background)
+		offset, rect := frame.popup("Szczegóły", []string{"Jedna linia"}, 100, 0x0b)
+		if offset != 0 || int(rect.Right-rect.Left+1) != min(size[0]-4, 76) || rect.Top != 1 || int(rect.Bottom) != size[1]-2 {
+			t.Fatalf("size=%v offset=%d rectangle=%#v", size, offset, rect)
+		}
+		for y := 0; y < frame.height; y++ {
+			for x := 0; x < frame.width; x++ {
+				cell := frame.cells[y*frame.width+x]
+				inside := x >= int(rect.Left) && x <= int(rect.Right) && y >= int(rect.Top) && y <= int(rect.Bottom)
+				if inside && cell == background || !inside && cell != background {
+					t.Fatalf("painter escaped bounds or left background at %d,%d", x, y)
+				}
+			}
+		}
+	}
+}
