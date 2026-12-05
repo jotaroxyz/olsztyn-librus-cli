@@ -10,17 +10,22 @@ import (
 )
 
 type PlanDay struct {
-	Date  time.Time
-	Slots [][]PlanLesson
+	Date                       time.Time
+	Slots                      [][]PlanLesson
+	UnmatchedEvents            []PlanEvent
+	EventsUnavailable          bool
+	EventCategoriesUnavailable bool
 }
 
 type PlanLesson struct {
 	LessonNo            FlexID
+	SubjectID           FlexID
 	HourFrom, HourTo    string
 	Subject, Room       string
 	Teacher             string
 	IsCanceled          bool
 	IsSubstitutionClass bool
+	Events              []PlanEvent
 }
 
 type planEntry struct {
@@ -155,7 +160,7 @@ func (c *Client) scheduleDays(ctx context.Context, first time.Time, count int) (
 					room = strings.TrimSpace(entry.Classroom.Symbol)
 				}
 				lessons = append(lessons, PlanLesson{
-					LessonNo: entry.LessonNo, HourFrom: entry.HourFrom, HourTo: entry.HourTo,
+					LessonNo: entry.LessonNo, SubjectID: entry.Subject.Id, HourFrom: entry.HourFrom, HourTo: entry.HourTo,
 					Subject: name, Room: room, Teacher: teacher, IsCanceled: entry.IsCanceled, IsSubstitutionClass: entry.IsSubstitutionClass,
 				})
 			}

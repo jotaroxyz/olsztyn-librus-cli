@@ -27,6 +27,7 @@ var (
 	schoolGrades   = attendanceGET{path: schoolAPI + "Grades", body: `{"Grades":[{"Date":"2026-11-02","Subject":{"Id":7},"Category":{"Id":1},"Grade":"4+"}]}`}
 	schoolWeights  = attendanceGET{path: schoolAPI + "Grades/Categories", body: `{"Categories":[{"Id":1,"Weight":2,"CountToTheAverage":true}]}`}
 	schoolSubjects = attendanceGET{path: subjectsURI, body: namedSubjects}
+	schoolNoEvents = attendanceGET{path: schoolAPI + "HomeWorks", body: `{"HomeWorks":[]}`}
 )
 
 func TestSchoolReports(t *testing.T) {
@@ -111,7 +112,7 @@ Niedziela, 08.11.2026
 			"Plan lekcji\n\nSobota, 07.11.2026\n  Nr 2 · Fizyka\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			deps := frekwencjaServer(t, attendanceGET{path: timetableURI + tc.weekStart, body: plan})
+			deps := frekwencjaServer(t, attendanceGET{path: timetableURI + tc.weekStart, body: plan}, schoolNoEvents)
 			deps.Now = func() time.Time { return tc.now }
 			args := []string{"timetable"}
 			if tc.tomorrow {
@@ -132,7 +133,7 @@ func TestSchoolTimetableExplicitDateDoesNotReadNow(t *testing.T) {
 		attendanceGET{
 			path: timetableURI + "2026-11-02",
 			body: `{"Timetable":{"Tuesday":[{"LessonNo":2,"Subject":{"Name":"Fizyka"}}]}}`,
-		})
+		}, schoolNoEvents)
 	deps.Now = func() time.Time { t.Fatal("explicit --d called Now"); return time.Time{} }
 	code, out, errOut := runCLI(t, []string{"timetable", "--d", "3/11/26"}, deps)
 	want := "Plan lekcji\n\nWtorek, 03.11.2026\n  Nr 2 · Fizyka\n"
@@ -162,7 +163,7 @@ func TestSchoolTimetableSchoolYearBounds(t *testing.T) {
 				{path: classURI, body: calendar},
 			}
 			if tc.week != "" {
-				requests = append(requests, attendanceGET{path: timetableURI + tc.week, body: `{"Timetable":{}}`})
+				requests = append(requests, attendanceGET{path: timetableURI + tc.week, body: `{"Timetable":{}}`}, schoolNoEvents)
 			}
 			deps := frekwencjaServer(t, requests...)
 			deps.Now = func() time.Time { t.Fatal("explicit --d called Now"); return time.Time{} }
@@ -224,9 +225,9 @@ func TestSchoolTimetableNavigationChecksCapturedYear(t *testing.T) {
 	deps := frekwencjaServer(t,
 		attendanceGET{path: meURI, body: numericClass},
 		attendanceGET{path: classURI, body: calendar},
-		attendanceGET{path: timetableURI + "2026-09-07", body: `{"Timetable":{}}`},
-		attendanceGET{path: timetableURI + "2026-09-14", body: `{"Timetable":{}}`},
-		attendanceGET{path: timetableURI + "2027-06-21", body: `{"Timetable":{}}`},
+		attendanceGET{path: timetableURI + "2026-09-07", body: `{"Timetable":{}}`}, schoolNoEvents,
+		attendanceGET{path: timetableURI + "2026-09-14", body: `{"Timetable":{}}`}, schoolNoEvents,
+		attendanceGET{path: timetableURI + "2027-06-21", body: `{"Timetable":{}}`}, schoolNoEvents,
 	)
 	client := deps.NewClient(nil)
 	year, err := client.SchoolYear(context.Background())
@@ -253,7 +254,7 @@ func TestSchoolTimetableNavigationChecksCapturedYear(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		days, err := loadTimetableRange(context.Background(), client, year, first.AddDate(0, 0, tc.shift), last.AddDate(0, 0, tc.shift))
+		days, err := loadTimetable(context.Background(), client, year, first.AddDate(0, 0, tc.shift), last.AddDate(0, 0, tc.shift), false)
 		if tc.want && (err != nil || len(days) != 5) || !tc.want && (err == nil || days != nil) {
 			t.Fatalf("%s..%s shift=%d: days=%v err=%v; want success=%v", tc.first, tc.last, tc.shift, days, err, tc.want)
 		}
@@ -279,17 +280,154 @@ func TestSchoolTimetableDateValidationBeforeDependencies(t *testing.T) {
 	}
 }
 
+func TestSchoolTimetableInitialEnrichment(t *testing.T) {
+	const plan = `{"Timetable":{
+		"Monday":[{"Subject":{"Id":7,"Name":"Biologia"},"HourFrom":"08:00"}],
+		"Tuesday":[{"Subject":{"Id":7,"Name":"Biologia"},"HourFrom":"08:00"}]
+	}}`
+	const events = `{"HomeWorks":[
+		{"Id":1,"Subject":{"Id":7},"Date":"2026-11-02","TimeFrom":"08:00","Category":{"Id":1},"Content":"Poniedziałkowy test"},
+		{"Id":2,"Subject":{"Id":7},"Date":"2026-11-03","TimeFrom":"08:00","Category":{"Id":2},"Content":"Wtorkowe zadanie"},
+		{"Id":3,"Subject":{"Id":999},"Date":"2026-11-03","Category":{"Id":3},"Content":"Niedopasowane wydarzenie"},
+		{"Id":4,"Date":"2026-12-01","Content":"Poza zakresem"}
+	]}`
+	categories := attendanceGET{path: schoolAPI + "HomeWorks/Categories", body: `{"Categories":[
+		{"Id":1,"Name":"Sprawdzian"},{"Id":2,"Name":"Zadanie"},{"Id":3,"Name":"Kartkówka"}
+	]}`}
+	for _, args := range [][]string{{"timetable"}, {"timetable", "--tomorrow"}, {"timetable", "--d", "2026-11-03"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			var requests []attendanceGET
+			if len(args) == 3 {
+				requests = append(requests, attendanceGET{path: meURI, body: numericClass}, attendanceGET{path: classURI, body: calendar})
+			}
+			requests = append(requests, attendanceGET{path: timetableURI + "2026-11-02", body: plan},
+				attendanceGET{path: schoolAPI + "HomeWorks", body: events}, categories)
+			deps := frekwencjaServer(t, requests...)
+			deps.Now = func() time.Time { return time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC) }
+			code, out, errOut := runCLI(t, args, deps)
+			if code != 0 || errOut != schoolProgress {
+				t.Fatalf("code=%d out=%q stderr=%q", code, out, errOut)
+			}
+			for _, want := range []string{"Zadanie · 08:00 · Wtorkowe zadanie", "Kartkówka · Niedopasowane wydarzenie"} {
+				if strings.Count(out, want) != 1 {
+					t.Fatalf("event missing or repeated: %q in %q", want, out)
+				}
+			}
+			if strings.Contains(out, "Poza zakresem") || (strings.Contains(out, "Poniedziałkowy test") != (len(args) == 1)) {
+				t.Fatalf("events were not scoped to the requested dates: %q", out)
+			}
+		})
+	}
+}
+
+func TestSchoolTimetableLoaderEnrichesEveryWindow(t *testing.T) {
+	const plan = `{"Timetable":{"Monday":[{"Subject":{"Id":7,"Name":"Biologia"},"HourFrom":"08:00"}]}}`
+	for _, weekly := range []bool{false, true} {
+		t.Run(fmt.Sprint("weekly=", weekly), func(t *testing.T) {
+			var requests []attendanceGET
+			if !weekly {
+				requests = append(requests, attendanceGET{path: meURI, body: numericClass}, attendanceGET{path: classURI, body: calendar})
+			}
+			for _, date := range []string{"2026-11-02", "2026-11-09", "2026-11-02"} {
+				requests = append(requests, attendanceGET{path: timetableURI + date, body: plan}, attendanceGET{
+					path: schoolAPI + "HomeWorks", body: fmt.Sprintf(`{"HomeWorks":[
+						{"Id":1,"Subject":{"Id":7},"Date":%q,"TimeFrom":"08:00","Category":{"Id":1},"Content":%q},
+						{"Id":2,"Date":"2026-12-01","Content":"Poza zakresem"}
+					]}`, date, date),
+				}, attendanceGET{path: schoolAPI + "HomeWorks/Categories", body: `{"Categories":[{"Id":1,"Name":"Zadanie"}]}`})
+			}
+			deps := frekwencjaServer(t, requests...)
+			client := deps.NewClient(nil)
+			var year *librus.SchoolYear
+			var err error
+			if !weekly {
+				year, err = client.SchoolYear(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, date := range []string{"2026-11-02", "2026-11-09", "2026-11-02"} {
+				first, _ := time.Parse("2006-01-02", date)
+				days, err := loadTimetable(context.Background(), client, year, first, first.AddDate(0, 0, 4), weekly)
+				if err != nil || len(days) == 0 || len(days[0].Slots) != 1 {
+					t.Fatalf("window %s: days=%v err=%v", date, days, err)
+				}
+				events := days[0].Slots[0][0].Events
+				if len(events) != 1 || events[0].Category != "Zadanie" || events[0].Content != date || events[0].Date != date {
+					t.Fatalf("window %s retained stale or missing events: %#v", date, events)
+				}
+			}
+		})
+	}
+}
+
+func TestSchoolTimetableEnrichmentFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name, path string
+		status     int
+		cancel     bool
+		wantCode   int
+		wantText   string
+	}{
+		{"events unavailable", "HomeWorks", http.StatusInternalServerError, false, 0, "Nie wczytano wydarzeń."},
+		{"categories unavailable", "HomeWorks/Categories", http.StatusInternalServerError, false, 0, "Nie wczytano kategorii wydarzeń."},
+		{"events unauthorized", "HomeWorks", http.StatusUnauthorized, false, 1, schoolAuthError},
+		{"categories unauthorized", "HomeWorks/Categories", http.StatusUnauthorized, false, 1, schoolAuthError},
+		{"events canceled", "HomeWorks", 0, true, ExitInterrupted, ""},
+		{"categories canceled", "HomeWorks/Categories", 0, true, ExitInterrupted, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			requests := []attendanceGET{{path: timetableURI + "2026-11-02", body: `{"Timetable":{}}`}}
+			if tc.path != "HomeWorks" {
+				requests = append(requests, attendanceGET{path: schoolAPI + "HomeWorks", body: `{"HomeWorks":[{"Date":"2026-11-02","Category":{"Id":1},"Content":"Treść"}]}`})
+			}
+			request := attendanceGET{path: schoolAPI + tc.path, status: tc.status}
+			if tc.cancel {
+				request.onRequest = cancel
+			}
+			requests = append(requests, request)
+			deps := frekwencjaServer(t, requests...)
+			deps.Now = func() time.Time { return time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC) }
+			var out, errOut bytes.Buffer
+			deps.Stdout, deps.Stderr = &out, &errOut
+			code := Run(ctx, []string{"timetable"}, deps)
+			if code != tc.wantCode {
+				t.Fatalf("code=%d out=%q stderr=%q", code, &out, &errOut)
+			}
+			if code == 0 {
+				if !strings.Contains(out.String(), tc.wantText) || errOut.String() != schoolProgress {
+					t.Fatalf("missing nonfatal warning: out=%q stderr=%q", &out, &errOut)
+				}
+			} else if out.Len() != 0 || errOut.String() != schoolProgress+tc.wantText {
+				t.Fatalf("fatal enrichment error did not stop rendering: out=%q stderr=%q", &out, &errOut)
+			}
+		})
+	}
+}
+
+func TestSchoolTimetableRawFailureSkipsEvents(t *testing.T) {
+	deps := frekwencjaServer(t, attendanceGET{path: timetableURI + "2026-11-02", status: http.StatusInternalServerError})
+	deps.Now = func() time.Time { return time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC) }
+	code, out, errOut := runCLI(t, []string{"timetable"}, deps)
+	if code != 1 || out != "" || !strings.Contains(errOut, "Błąd pobierania danych:") {
+		t.Fatalf("code=%d out=%q stderr=%q", code, out, errOut)
+	}
+}
+
 func TestSchoolTimetableHelpControls(t *testing.T) {
 	code, out, errOut := runCLI(t, []string{"timetable", "--help"}, Deps{})
 	if code != 0 || errOut != "" {
 		t.Fatalf("help: code=%d stderr=%q", code, errOut)
 	}
 	for _, text := range []string{
-		"strzałki wybierają lekcję, Enter otwiera szczegóły, Esc zamyka okno, Q kończy widok.",
+		"strzałki wybierają lekcję lub wydarzenie, Enter otwiera szczegóły, Esc zamyka okno, Q kończy widok.",
 		"PgUp/PgDn i Home/End przewijają plan; ↑ ↓ przewijają szczegóły.",
 		"--tomorrow    Pokaż tylko jutro, także w weekend; wyklucza się z --d.",
 		"--d DATA      Pokaż datę lub zakres do 5 dni w roku szkolnym Twojej klasy; formaty D/M/RRRR, RRRR-MM-DD.",
-		"W terminalu: E następny tydzień, W poprzedni; strzałki wybierają lekcję, Enter otwiera szczegóły, Esc zamyka okno, Q kończy widok.",
+		"W terminalu: E następny tydzień, W poprzedni; strzałki wybierają lekcję lub wydarzenie, Enter otwiera szczegóły, Esc zamyka okno, Q kończy widok.",
+		"Wydarzenia mają osobne karty obok lekcji; niedopasowane są pod planem dnia.",
 		"Po przekierowaniu wejścia lub wyjścia albo przy TERM=dumb: zwykła lista lekcji.",
 	} {
 		if !strings.Contains(out, text) {

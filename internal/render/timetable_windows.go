@@ -144,9 +144,10 @@ func TimetableView(ctx context.Context, in io.Reader, out io.Writer, days []libr
 }
 
 type timetableDisplayLesson struct {
-	lesson   librus.PlanLesson
-	original *librus.PlanLesson
-	source   int
+	lesson         librus.PlanLesson
+	original       *librus.PlanLesson
+	source         int
+	originalSource int
 }
 
 func timetableDisplayLessons(slot []librus.PlanLesson) []timetableDisplayLesson {
@@ -182,7 +183,7 @@ func timetableDisplayLessons(slot []librus.PlanLesson) []timetableDisplayLesson 
 		}
 		display := timetableDisplayLesson{lesson: lesson, source: i}
 		if original, ok := originals[i]; ok {
-			display.original = &slot[original]
+			display.original, display.originalSource = &slot[original], original
 		}
 		lessons = append(lessons, display)
 	}
@@ -202,6 +203,8 @@ type timetableBlock struct {
 	day, slot   int
 	date        time.Time
 	display     timetableDisplayLesson
+	event       *librus.PlanEvent
+	group, lane int
 }
 
 type timetableColor struct {
@@ -313,7 +316,12 @@ func (v *timetableView) applyLoad() bool {
 			v.cancel = nil
 		}
 		if result.err != nil {
-			if !errors.Is(result.err, context.Canceled) {
+			if errors.Is(result.err, context.Canceled) {
+				return true
+			}
+			if errors.Is(result.err, librus.ErrUnauthorized) {
+				v.loadError = "Sesja wygasła. Uruchom librus login."
+			} else {
 				v.loadError = "Nie udało się wczytać planu. Naciśnij E lub W, aby ponowić."
 			}
 			return true
@@ -389,15 +397,65 @@ func (v *timetableView) layout(width int) {
 					y++
 				}
 				lesson := display.lesson
-				subject := timetableSubjectText(lesson.Subject)
-				lines := timetableLinesForSubject(display, blockWidth-2, labels)
+				group := len(v.blocks)
+				block := timetableBlock{
+					x: left + 2, y: y, width: blockWidth, subject: timetableSubjectText(lesson.Subject), canceled: lesson.IsCanceled,
+					day: i, slot: slotIndex, date: day.Date, display: display, group: group,
+				}
+				owners := []timetableDisplayLesson{display}
+				if display.original != nil {
+					owners = append([]timetableDisplayLesson{{lesson: *display.original, source: display.originalSource}}, owners...)
+				}
+				var events []timetableBlock
+				for _, owner := range owners {
+					for eventIndex := range owner.lesson.Events {
+						event := &owner.lesson.Events[eventIndex]
+						events = append(events, timetableBlock{
+							subject: schoolText(owner.lesson.Subject), event: event, display: owner,
+							day: i, slot: slotIndex, date: day.Date, group: group, lane: 1,
+						})
+					}
+				}
+				if len(events) > 0 {
+					block.width = (blockWidth - 2) / 2
+				}
+				block.lines = timetableLinesForSubject(display, block.width-2, labels)
+				end := y + len(block.lines) + 2
+				eventY := y
+				for index := range events {
+					event := &events[index]
+					event.x, event.y = block.x+block.width+2, eventY
+					event.width = blockWidth - block.width - 2
+					event.lines = timetableWrap(timetableEventCategory(*event.event), event.width-2, 0)
+					eventY += len(event.lines) + 2
+					end = max(end, eventY)
+					eventY++
+				}
+				for len(block.lines)+2 < end-y {
+					block.lines = append(block.lines, timetableLine{})
+				}
 				v.cards = append(v.cards, len(v.blocks))
-				v.blocks = append(v.blocks, timetableBlock{
-					x: left + 2, y: y, width: blockWidth, lines: lines, subject: subject, canceled: lesson.IsCanceled,
-					day: i, slot: slotIndex, date: day.Date, display: display,
-				})
-				y += len(lines) + 2
+				v.blocks = append(v.blocks, block)
+				for _, event := range events {
+					v.cards = append(v.cards, len(v.blocks))
+					v.blocks = append(v.blocks, event)
+				}
+				y = end
 			}
+		}
+		for eventIndex := range day.UnmatchedEvents {
+			if y > 0 {
+				y++
+			}
+			event := &day.UnmatchedEvents[eventIndex]
+			lines := timetableWrap(timetableEventCategory(*event), blockWidth-2, 0)
+			v.cards = append(v.cards, len(v.blocks))
+			v.blocks = append(v.blocks, timetableBlock{
+				x: left + 2, y: y, width: blockWidth, lines: lines,
+				subject: timetableEventSubject(*event, v.days), event: event,
+				day: i, date: day.Date, group: len(v.blocks),
+			})
+			y += len(lines) + 2
 		}
 		if y == 0 {
 			lines := timetableWrap("Brak lekcji.", blockWidth-2, 0)
@@ -429,18 +487,55 @@ func (v *timetableView) move(key uint16) {
 	}
 	current := v.blocks[v.cards[v.selected]]
 	if key == windows.VK_UP || key == windows.VK_DOWN {
-		step := 1
-		if key == windows.VK_UP {
-			step = -1
+		best, bestGroup, bestLane, bestDistance := -1, 0, 0, 0
+		for i, index := range v.cards {
+			block := v.blocks[index]
+			if block.day != current.day || i == v.selected {
+				continue
+			}
+			group := block.group - current.group
+			distance := block.y - current.y
+			if group == 0 && (block.lane != current.lane || distance == 0) {
+				continue
+			}
+			if key == windows.VK_UP && (group > 0 || group == 0 && distance >= 0) ||
+				key == windows.VK_DOWN && (group < 0 || group == 0 && distance <= 0) {
+				continue
+			}
+			lane := 0
+			if block.lane != current.lane {
+				lane = 1
+			}
+			group, distance = max(group, -group), max(distance, -distance)
+			if best < 0 || group < bestGroup || group == bestGroup &&
+				(lane < bestLane || lane == bestLane && distance < bestDistance) {
+				best, bestGroup, bestLane, bestDistance = i, group, lane, distance
+			}
 		}
-		next := v.selected + step
-		if next >= 0 && next < len(v.cards) && v.blocks[v.cards[next]].day == current.day {
-			v.selected = next
+		if best >= 0 {
+			v.selected = best
 		}
 		return
 	}
 	center := 2*current.y + len(current.lines) + 1
 	best, bestDay, bestDistance := -1, 0, 0
+	for i, index := range v.cards {
+		block := v.blocks[index]
+		if block.day != current.day || block.group != current.group ||
+			key == windows.VK_LEFT && block.lane >= current.lane ||
+			key == windows.VK_RIGHT && block.lane <= current.lane {
+			continue
+		}
+		distance := 2*block.y + len(block.lines) + 1 - center
+		distance = max(distance, -distance)
+		if best < 0 || distance < bestDistance {
+			best, bestDistance = i, distance
+		}
+	}
+	if best >= 0 {
+		v.selected = best
+		return
+	}
 	for i, index := range v.cards {
 		block := v.blocks[index]
 		day := block.day - current.day
@@ -465,40 +560,63 @@ func (v *timetableView) details(width int) []string {
 	}
 	block := v.blocks[v.cards[v.selected]]
 	texts := []string{"Dzień: " + planWeekdays[block.date.Weekday()], "Data: " + block.date.Format("02.01.2006")}
-	lessons := []librus.PlanLesson{block.display.lesson}
-	if block.display.original != nil {
-		lessons = []librus.PlanLesson{*block.display.original, block.display.lesson}
-	}
-	value := func(text string) string {
-		if text = schoolText(text); text != "" {
-			return text
+	if block.event != nil {
+		event := *block.event
+		texts = append(texts, "Typ: "+timetableEventCategory(event))
+		if date := schoolText(event.Date); date != "" {
+			texts = append(texts, "Termin: "+date)
 		}
-		return "—"
-	}
-	for i, lesson := range lessons {
-		texts = append(texts, "")
-		if len(lessons) == 2 {
-			label := "Lekcja pierwotna:"
-			if i == 1 {
-				label = "Zastępstwo:"
+		if when := schoolText(event.TimeFrom); when != "" {
+			texts = append(texts, "Godzina: "+when)
+		}
+		if block.subject != "" {
+			texts = append(texts, "Przedmiot: "+block.subject)
+		}
+		texts = append(texts, "", "Opis:")
+		content := strings.ReplaceAll(strings.ReplaceAll(event.Content, "\r\n", "\n"), "\r", "\n")
+		if schoolText(content) == "" {
+			texts = append(texts, "—")
+		} else {
+			for _, line := range strings.Split(content, "\n") {
+				texts = append(texts, schoolText(line))
 			}
-			texts = append(texts, label)
 		}
-		status := "planowa"
-		if lesson.IsCanceled {
-			status = "odwołana"
+	} else {
+		lessons := []librus.PlanLesson{block.display.lesson}
+		if block.display.original != nil {
+			lessons = []librus.PlanLesson{*block.display.original, block.display.lesson}
 		}
-		if lesson.IsSubstitutionClass {
+		value := func(text string) string {
+			if text = schoolText(text); text != "" {
+				return text
+			}
+			return "—"
+		}
+		for i, lesson := range lessons {
+			texts = append(texts, "")
+			if len(lessons) == 2 {
+				label := "Lekcja pierwotna:"
+				if i == 1 {
+					label = "Zastępstwo:"
+				}
+				texts = append(texts, label)
+			}
+			status := "planowa"
 			if lesson.IsCanceled {
-				status += ", zastępstwo"
-			} else {
-				status = "zastępstwo"
+				status = "odwołana"
 			}
+			if lesson.IsSubstitutionClass {
+				if lesson.IsCanceled {
+					status += ", zastępstwo"
+				} else {
+					status = "zastępstwo"
+				}
+			}
+			texts = append(texts, "Przedmiot: "+timetableSubjectText(lesson.Subject),
+				"Nr lekcji: "+value(string(lesson.LessonNo)),
+				"Godziny: "+value(lesson.HourFrom)+" – "+value(lesson.HourTo),
+				"Sala: "+value(lesson.Room), "Nauczyciel: "+value(lesson.Teacher), "Status: "+status)
 		}
-		texts = append(texts, "Przedmiot: "+timetableSubjectText(lesson.Subject),
-			"Nr lekcji: "+value(string(lesson.LessonNo)),
-			"Godziny: "+value(lesson.HourFrom)+" – "+value(lesson.HourTo),
-			"Sala: "+value(lesson.Room), "Nauczyciel: "+value(lesson.Teacher), "Status: "+status)
 	}
 	var lines []string
 	for _, text := range texts {
@@ -926,6 +1044,8 @@ func (v *timetableView) draw(width, height int) gradesFrame {
 		frame.text(1, height-3, "Wczytywanie planu…", heading, width-2)
 	} else if v.loadError != "" {
 		frame.text(1, height-3, v.loadError, heading, width-2)
+	} else {
+		frame.text(1, height-3, timetableEventWarning(v.days), heading, width-2)
 	}
 	controls := "↑ ↓ ← →: wybierz   Enter: szczegóły   PgUp/PgDn Home/End: przewiń"
 	if width < 80 {
@@ -934,7 +1054,11 @@ func (v *timetableView) draw(width, height int) gradesFrame {
 	}
 	frame.text(1, height-2, controls, heading, width-2)
 	if v.detail && len(v.cards) > 0 {
-		v.detailOffset, v.popup = frame.popup("Szczegóły lekcji", v.details(min(width-4, 76)-4), v.detailOffset, heading)
+		title := "Szczegóły lekcji"
+		if v.blocks[v.cards[v.selected]].event != nil {
+			title = "Szczegóły wydarzenia"
+		}
+		v.detailOffset, v.popup = frame.popup(title, v.details(min(width-4, 76)-4), v.detailOffset, heading)
 	}
 	return frame
 }

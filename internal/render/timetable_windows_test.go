@@ -635,14 +635,14 @@ func TestTimetableDisplayPairing(t *testing.T) {
 			}
 			index := 0
 			for _, lesson := range before {
-				if tt.pair && lesson == old {
+				if tt.pair && reflect.DeepEqual(lesson, old) {
 					continue
 				}
 				display := got[index]
-				if display.lesson != lesson || (display.original != nil) != (tt.pair && lesson == next) {
+				if !reflect.DeepEqual(display.lesson, lesson) || (display.original != nil) != (tt.pair && reflect.DeepEqual(lesson, next)) {
 					t.Fatalf("projection changed order or guessed original: %#v", got)
 				}
-				if display.original != nil && *display.original != old {
+				if display.original != nil && !reflect.DeepEqual(*display.original, old) {
 					t.Fatalf("wrong original: %#v", display.original)
 				}
 				index++
@@ -817,7 +817,7 @@ func TestTimetableSparseNavigationAndSourceIdentity(t *testing.T) {
 		if block.day != tt.day || block.display.source != tt.source || block.date != days[tt.day].Date {
 			t.Fatalf("key=%d selected=%d block=%#v; want day=%d source=%d", tt.key, view.selected, block, tt.day, tt.source)
 		}
-		if tt.day == 1 && (block.slot != 1 || block.display.lesson != days[1].Slots[1][tt.source]) {
+		if tt.day == 1 && (block.slot != 1 || !reflect.DeepEqual(block.display.lesson, days[1].Slots[1][tt.source])) {
 			t.Fatalf("same-slot lesson facts lost: %#v", block)
 		}
 		if tt.day == 1 && tt.source == 1 && block.subject != "Nieznany przedmiot" {
@@ -888,7 +888,7 @@ func TestTimetableSelectionSurvivesReflow(t *testing.T) {
 	for _, size := range [][2]int{{160, 30}, {80, 14}, {79, 14}, {80, 13}, {120, 22}, {1, 1}, {80, 18}} {
 		view.draw(size[0], size[1])
 		block := view.blocks[view.cards[view.selected]]
-		if view.selected != 2 || block.day != original.day || block.date != original.date || block.slot != original.slot || block.display != original.display {
+		if view.selected != 2 || block.day != original.day || block.date != original.date || block.slot != original.slot || !reflect.DeepEqual(block.display, original.display) {
 			t.Fatalf("resize=%v changed selected source: %#v", size, block)
 		}
 		reflowed = reflowed || block.y != original.y
@@ -975,7 +975,7 @@ func TestTimetablePopupFullSanitizedPairFacts(t *testing.T) {
 			t.Fatalf("pair is not one selectable card: %v", view.cards)
 		}
 		block := view.blocks[view.cards[0]]
-		if block.slot != 1 || slot[block.display.source] != next || block.display.original == nil || *block.display.original != old {
+		if block.slot != 1 || !reflect.DeepEqual(slot[block.display.source], next) || block.display.original == nil || !reflect.DeepEqual(*block.display.original, old) {
 			t.Fatalf("pair source identity lost: %#v", block)
 		}
 		if quit, changed := view.handle(timetableKey(windows.VK_RETURN), 32, 14); quit || !changed || !view.detail {
@@ -1221,6 +1221,51 @@ func TestTimetableViewFailedLoadCanRetry(t *testing.T) {
 	}
 }
 
+func TestTimetableViewUnauthorizedLoadKeepsViewAndCanRetry(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := 0
+	days := timetableWeek()
+	for i := 0; i < 8; i++ {
+		days[0].Slots = append(days[0].Slots, []librus.PlanLesson{{Subject: fmt.Sprintf("Lekcja %d", i)}})
+	}
+	view := &timetableView{
+		days: days, ctx: ctx, results: make(chan timetableLoadResult, 1),
+		load: func(context.Context, time.Time, time.Time) ([]librus.PlanDay, error) {
+			calls++
+			if calls == 1 {
+				return nil, fmt.Errorf("ładowanie planu: %w", librus.ErrUnauthorized)
+			}
+			return timetableWeek()[:1], nil
+		},
+	}
+	view.draw(100, 18)
+	view.selected, view.offset = 2, 3
+	original := append([]librus.PlanDay(nil), view.days...)
+	if !view.startLoad(1) {
+		t.Fatal("unauthorized load did not start")
+	}
+	waitTimetableLoad(t, view)
+	if view.loadError != "Sesja wygasła. Uruchom librus login." || view.loading || view.cancel != nil ||
+		!reflect.DeepEqual(view.days, original) || view.selected != 2 || view.offset != 3 {
+		t.Fatalf("unauthorized load changed the view or lost its specific error: %#v", view)
+	}
+	if text := timetableFrameText(view.draw(100, 18)); !strings.Contains(text, "Sesja wygasła. Uruchom librus login.") ||
+		strings.Contains(text, "Nie udało się wczytać planu") || view.selected != 2 || view.offset != 3 {
+		t.Fatalf("wrong visible error or changed view: %q", text)
+	}
+	if quit, _ := view.handle(timetableKey('Q'), 100, 18); !quit {
+		t.Fatal("Q did not remain available after unauthorized load")
+	}
+	if !view.startLoad(1) {
+		t.Fatal("unauthorized load could not be retried")
+	}
+	waitTimetableLoad(t, view)
+	if calls != 2 || view.loadError != "" || len(view.days) != 1 {
+		t.Fatalf("retry did not recover: calls=%d error=%q days=%d", calls, view.loadError, len(view.days))
+	}
+}
+
 func TestTimetableViewCanceledLoadDoesNotBlockResult(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -1317,7 +1362,7 @@ func TestTimetableViewDateWindowWeekendAndLabels(t *testing.T) {
 	}
 }
 
-func TestTimetableFocusAndOpaquePopupComposeWithRGB(t *testing.T) {
+func TestTimetableEventFocusAndOpaquePopupComposeWithRGB(t *testing.T) {
 	for _, noColor := range []bool{false, true} {
 		t.Run(fmt.Sprint(noColor), func(t *testing.T) {
 			t.Setenv("NO_COLOR", "")
@@ -1328,9 +1373,10 @@ func TestTimetableFocusAndOpaquePopupComposeWithRGB(t *testing.T) {
 			}
 			days := timetableWeek()
 			for i := 0; i < 5; i++ {
-				days[i].Slots = [][]librus.PlanLesson{{{Subject: "AB😀C😀DEFGHIJKL", IsCanceled: true}, {Subject: "Drugi"}}}
+				days[i].Slots = [][]librus.PlanLesson{{{Subject: "AB😀C😀DEFGHIJKL", IsCanceled: true,
+					Events: []librus.PlanEvent{{Category: "Sprawdzian", Content: "Treść wydarzenia"}}}, {Subject: "Drugi"}}}
 			}
-			view := &timetableView{days: days}
+			view := &timetableView{days: days, selected: 1}
 			overview := view.draw(160, 24)
 			composed := gradesFrame{width: overview.width, height: overview.height, cells: append([]gradesChar(nil), overview.cells...)}
 			for _, span := range view.spans {

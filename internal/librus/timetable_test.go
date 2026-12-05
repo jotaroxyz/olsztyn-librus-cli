@@ -61,13 +61,13 @@ func TestScheduleWeek(t *testing.T) {
 	}
 	monday := [][]PlanLesson{
 		{
-			{LessonNo: "3", HourFrom: "09:50", HourTo: "10:35", Subject: "Matematyka", Room: "Sala A", IsCanceled: true},
-			{LessonNo: "3", HourFrom: "09:50", HourTo: "10:35", Subject: "Fizyka", Room: "B", IsSubstitutionClass: true},
+			{LessonNo: "3", SubjectID: "7", HourFrom: "09:50", HourTo: "10:35", Subject: "Matematyka", Room: "Sala A", IsCanceled: true},
+			{LessonNo: "3", SubjectID: "7", HourFrom: "09:50", HourTo: "10:35", Subject: "Fizyka", Room: "B", IsSubstitutionClass: true},
 		},
 		{{LessonNo: "3", Subject: "Historia"}},
-		{{LessonNo: "1"}},
+		{{LessonNo: "1", SubjectID: "8"}},
 	}
-	tuesday := [][]PlanLesson{{{LessonNo: "2", Subject: "Fizyka"}, {LessonNo: "2", Subject: "Geografia"}}}
+	tuesday := [][]PlanLesson{{{LessonNo: "2", SubjectID: "7", Subject: "Fizyka"}, {LessonNo: "2", Subject: "Geografia"}}}
 	if !reflect.DeepEqual(days[0].Slots, monday) || !reflect.DeepEqual(days[1].Slots, tuesday) {
 		t.Errorf("slots = %+v / %+v, want %+v / %+v", days[0].Slots, days[1].Slots, monday, tuesday)
 	}
@@ -87,9 +87,10 @@ func TestScheduleOneDayRollover(t *testing.T) {
 	for _, tc := range []struct {
 		day                  time.Time
 		week, body, wantName string
+		subjectID            FlexID
 	}{
-		{sunday, "2026-11-02", `{"Timetable":{"Sunday":[[{"Subject":{"Name":"Niedziela"}}]],"2026-11-02":[{"Subject":{"Id":1}}]}}`, "Niedziela"},
-		{sunday.AddDate(0, 0, 1), "2026-11-09", `{"Timetable":{"2026-11-09":[{"Subject":{"Id":2,"Name":"Poniedziałek"}}],"2026-11-10":[{"Subject":{"Id":3}}]}}`, "Poniedziałek"},
+		{sunday, "2026-11-02", `{"Timetable":{"Sunday":[[{"Subject":{"Name":"Niedziela"}}]],"2026-11-02":[{"Subject":{"Id":1}}]}}`, "Niedziela", ""},
+		{sunday.AddDate(0, 0, 1), "2026-11-09", `{"Timetable":{"2026-11-09":[{"Subject":{"Id":2,"Name":"Poniedziałek"}}],"2026-11-10":[{"Subject":{"Id":3}}]}}`, "Poniedziałek", "2"},
 	} {
 		t.Run(tc.wantName, func(t *testing.T) {
 			c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -107,7 +108,7 @@ func TestScheduleOneDayRollover(t *testing.T) {
 				t.Fatalf("days = %v, err = %v; want one day", days, err)
 			}
 			if got := days[0]; got.Date.Format(dateLayout) != tc.day.Format(dateLayout) || got.Date.Location() != school ||
-				!reflect.DeepEqual(got.Slots, [][]PlanLesson{{{Subject: tc.wantName}}}) {
+				!reflect.DeepEqual(got.Slots, [][]PlanLesson{{{Subject: tc.wantName, SubjectID: tc.subjectID}}}) {
 				t.Errorf("day = %+v, want %s and %s", got, tc.day.Format(dateLayout), tc.wantName)
 			}
 		})
@@ -319,6 +320,7 @@ func TestScheduleTeacherScope(t *testing.T) {
 			want = PlanLesson{Teacher: "Anna Nowak", IsSubstitutionClass: true}
 		case 2:
 			want.Subject = "Historia"
+			want.SubjectID = "7"
 		}
 		if !reflect.DeepEqual(slot, []PlanLesson{want}) {
 			t.Errorf("slot %d = %+v, want %+v", i, slot, want)
@@ -374,7 +376,7 @@ func TestScheduleRequestErrors(t *testing.T) {
 				if days != nil {
 					t.Errorf("days on error = %+v, want none", days)
 				}
-			} else if len(days) != 1 || !reflect.DeepEqual(days[0].Slots, [][]PlanLesson{{{}}}) {
+			} else if len(days) != 1 || !reflect.DeepEqual(days[0].Slots, [][]PlanLesson{{{SubjectID: "1"}}}) {
 				t.Errorf("days = %+v, want one lesson with an unknown subject", days)
 			}
 		})
@@ -516,7 +518,7 @@ func TestScheduleRangeEnrichmentCaches(t *testing.T) {
 					t.Fatalf("days = %+v, err = %v; want three days", days, err)
 				}
 				for i, subject := range []string{tc.subject, tc.subject, "Historia"} {
-					want := [][]PlanLesson{{{Subject: subject, Teacher: tc.teacher}}}
+					want := [][]PlanLesson{{{SubjectID: "7", Subject: subject, Teacher: tc.teacher}}}
 					if !reflect.DeepEqual(days[i].Slots, want) {
 						t.Errorf("day %d slots = %+v, want %+v", i, days[i].Slots, want)
 					}

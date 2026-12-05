@@ -122,26 +122,18 @@ func runSchool(ctx context.Context, command string, deps Deps, args []string, ou
 			}
 		}
 	case "timetable":
-		var days []librus.PlanDay
-		var load func(context.Context, time.Time, time.Time) ([]librus.PlanDay, error)
-		if dateSpecified || tomorrow {
-			load = client.ScheduleRange
-			if dateSpecified {
-				year, calendarErr := client.SchoolYear(ctx)
-				if calendarErr != nil {
-					return reportError(errOut, calendarErr)
-				}
-				load = func(ctx context.Context, from, to time.Time) ([]librus.PlanDay, error) {
-					return loadTimetableRange(ctx, client, year, from, to)
-				}
-			}
-			days, err = load(ctx, first, last)
-		} else {
-			days, err = client.Schedule(ctx, first, false)
-			load = func(ctx context.Context, from, _ time.Time) ([]librus.PlanDay, error) {
-				return client.Schedule(ctx, from, false)
+		var year *librus.SchoolYear
+		if dateSpecified {
+			year, err = client.SchoolYear(ctx)
+			if err != nil {
+				return reportError(errOut, err)
 			}
 		}
+		load := func(ctx context.Context, from, to time.Time) ([]librus.PlanDay, error) {
+			return loadTimetable(ctx, client, year, from, to, !dateSpecified && !tomorrow)
+		}
+		var days []librus.PlanDay
+		days, err = load(ctx, first, last)
 		input := deps.Stdin
 		if input == nil {
 			input = os.Stdin
@@ -169,11 +161,21 @@ func runSchool(ctx context.Context, command string, deps Deps, args []string, ou
 	return reportRenderError(errOut, err)
 }
 
-func loadTimetableRange(ctx context.Context, client *librus.Client, year *librus.SchoolYear, first, last time.Time) ([]librus.PlanDay, error) {
-	if !year.IncludesDate(first) || !year.IncludesDate(last) {
+func loadTimetable(ctx context.Context, client *librus.Client, year *librus.SchoolYear, first, last time.Time, weekly bool) ([]librus.PlanDay, error) {
+	if year != nil && (!year.IncludesDate(first) || !year.IncludesDate(last)) {
 		return nil, errors.New("daty planu muszą mieścić się w roku szkolnym Twojej klasy")
 	}
-	return client.ScheduleRange(ctx, first, last)
+	var days []librus.PlanDay
+	var err error
+	if weekly {
+		days, err = client.Schedule(ctx, first, false)
+	} else {
+		days, err = client.ScheduleRange(ctx, first, last)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return client.EnrichSchedule(ctx, days)
 }
 
 func schoolClient(ctx context.Context, deps Deps, errOut io.Writer) (*librus.Client, int) {
@@ -222,7 +224,8 @@ func schoolUsage(w io.Writer, command string) {
 		fmt.Fprintln(w, "  Bieżący tydzień od poniedziałku do niedzieli według czasu w Warszawie.")
 		fmt.Fprintln(w, "  --tomorrow    Pokaż tylko jutro, także w weekend; wyklucza się z --d.")
 		fmt.Fprintln(w, "  --d DATA      Pokaż datę lub zakres do 5 dni w roku szkolnym Twojej klasy; formaty D/M/RRRR, RRRR-MM-DD.")
-		fmt.Fprintln(w, "  W terminalu: E następny tydzień, W poprzedni; strzałki wybierają lekcję, Enter otwiera szczegóły, Esc zamyka okno, Q kończy widok.")
+		fmt.Fprintln(w, "  W terminalu: E następny tydzień, W poprzedni; strzałki wybierają lekcję lub wydarzenie, Enter otwiera szczegóły, Esc zamyka okno, Q kończy widok.")
+		fmt.Fprintln(w, "  Wydarzenia mają osobne karty obok lekcji; niedopasowane są pod planem dnia.")
 		fmt.Fprintln(w, "  PgUp/PgDn i Home/End przewijają plan; ↑ ↓ przewijają szczegóły.")
 		fmt.Fprintln(w, "  Po przekierowaniu wejścia lub wyjścia albo przy TERM=dumb: zwykła lista lekcji.")
 	case "exams":

@@ -26,15 +26,84 @@ func Timetable(w io.Writer, days []librus.PlanDay) error {
 			for _, lesson := range slot {
 				empty = false
 				fmt.Fprintf(&b, "%s%s\n", indent, timetableLesson(lesson))
+				for _, event := range lesson.Events {
+					fmt.Fprintf(&b, "%s  %s\n", indent, timetableEventText(event))
+				}
 				indent = "    "
 			}
+		}
+		for _, event := range day.UnmatchedEvents {
+			empty = false
+			text := timetableEventText(event)
+			if subject := timetableEventSubject(event, days); subject != "" {
+				text = subject + " · " + text
+			}
+			fmt.Fprintf(&b, "  %s\n", text)
 		}
 		if empty {
 			b.WriteString("  Brak lekcji.\n")
 		}
 	}
+	if warning := timetableEventWarning(days); warning != "" {
+		fmt.Fprintf(&b, "\n%s\n", warning)
+	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+func timetableEventCategory(event librus.PlanEvent) string {
+	if category := schoolText(event.Category); category != "" {
+		return category
+	}
+	return "Wydarzenie"
+}
+
+func timetableEventText(event librus.PlanEvent) string {
+	parts := []string{timetableEventCategory(event)}
+	for _, text := range []string{event.TimeFrom, event.Content} {
+		if text = schoolText(text); text != "" {
+			parts = append(parts, text)
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+func timetableEventSubject(event librus.PlanEvent, days []librus.PlanDay) string {
+	if strings.TrimSpace(string(event.SubjectID)) == "" {
+		return ""
+	}
+	var subject string
+	for _, day := range days {
+		for _, slot := range day.Slots {
+			for _, lesson := range slot {
+				name := schoolText(lesson.Subject)
+				if lesson.SubjectID != event.SubjectID || name == "" {
+					continue
+				}
+				if subject != "" && subject != name {
+					return ""
+				}
+				subject = name
+			}
+		}
+	}
+	return subject
+}
+
+func timetableEventWarning(days []librus.PlanDay) string {
+	var events, categories bool
+	for _, day := range days {
+		events = events || day.EventsUnavailable
+		categories = categories || day.EventCategoriesUnavailable
+	}
+	var warnings []string
+	if events {
+		warnings = append(warnings, "Nie wczytano wydarzeń.")
+	}
+	if categories {
+		warnings = append(warnings, "Nie wczytano kategorii wydarzeń.")
+	}
+	return strings.Join(warnings, " ")
 }
 
 func timetableLesson(lesson librus.PlanLesson) string {
