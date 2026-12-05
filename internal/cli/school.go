@@ -85,7 +85,11 @@ func runSchool(ctx context.Context, command string, deps Deps, args []string, ou
 	case "timetable":
 		var days []librus.PlanDay
 		days, err = client.Schedule(ctx, day, tomorrow)
-		writeReport = func() error { return render.Timetable(out, days) }
+		input := deps.Stdin
+		if input == nil {
+			input = os.Stdin
+		}
+		writeReport = func() error { return render.TimetableView(ctx, input, out, days) }
 	case "exams":
 		var items []librus.Exam
 		items, err = client.Exams(ctx, day)
@@ -151,8 +155,10 @@ func schoolUsage(w io.Writer, command string) {
 		fmt.Fprintln(w, "  W terminalu: strzałki wybierają ocenę, Enter otwiera szczegóły, Esc zamyka okno, Q kończy widok.")
 		fmt.Fprintln(w, "  Po przekierowaniu wejścia lub wyjścia: zwykła lista ocen.")
 	case "timetable":
-		fmt.Fprintln(w, "  Bieżący tydzień od poniedziałku do niedzieli według czasu w Warszawie.")
+		fmt.Fprintln(w, "  Bieżący tydzień od poniedziałku do piątku według czasu w Warszawie.")
 		fmt.Fprintln(w, "  --tomorrow    Pokaż tylko jutro, także w weekend.")
+		fmt.Fprintln(w, "  W terminalu: ↑ ↓, PgUp/PgDn, Home/End przewijają, Q kończy widok.")
+		fmt.Fprintln(w, "  Po przekierowaniu wejścia lub wyjścia albo przy TERM=dumb: zwykła lista lekcji.")
 	case "exams":
 		fmt.Fprintln(w, "  Nadchodzące sprawdziany i egzaminy, włącznie z dzisiejszymi.")
 	case "homework":

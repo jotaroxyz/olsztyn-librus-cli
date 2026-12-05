@@ -62,7 +62,7 @@ func timetableLesson(lesson librus.PlanLesson) string {
 	if lesson.IsCanceled {
 		parts = append(parts, "odwołana")
 	}
-	if lesson.IsSubstitutionClass {
+	if lesson.IsSubstitutionClass && !lesson.IsCanceled {
 		parts = append(parts, "zastępstwo")
 	}
 	return strings.Join(parts, " · ")

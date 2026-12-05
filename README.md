@@ -30,7 +30,7 @@ Po instalacji otwórz **nowy** terminal — dopiero wtedy zadziała `librus`.
 | `librus frekwencja --semestr 1` | Ogranicza wynik do wybranego semestru klasy. |
 | `librus grades` | Pokazuje wszystkie oceny zwrócone przez API; w terminalu otwiera interaktywny wykaz. |
 | `librus grades --average` | Liczy nieoficjalne średnie ważone według wag kategorii i ustawień oceniania. |
-| `librus timetable [--tomorrow]` | Pokazuje plan na bieżący tydzień (od poniedziałku do niedzieli) lub tylko na jutro (także w weekend), według czasu w Warszawie. |
+| `librus timetable [--tomorrow]` | Pokazuje plan na bieżący tydzień od poniedziałku do piątku lub tylko na jutro (także w weekend), według czasu w Warszawie. |
 | `librus exams` | Pokazuje terminy od dziś (czasu warszawskiego); rozpoznaje sprawdziany i egzaminy po słowach w kategorii lub treści. |
 | `librus homework` | Pokazuje zadania według terminu oddania, bez terminu na końcu. Nie pobiera załączników. |
 | `librus logout` | Usuwa zapisaną sesję. |
@@ -54,6 +54,8 @@ librus uninstall
 ```
 
 **oceny.** `librus grades` grupuje oceny według przedmiotów w obramowanej tabeli. Oceny są wyświetlane w kwadratowych polach: czerwone oznaczają 1–2, żółte 3, zielone 4–6, a szare wartości neutralne, np. bz i np. Strzałki wybierają ocenę, Enter otwiera okno szczegółów na tabeli, a Esc je zamyka. Q kończy widok i przywraca terminal. Nauczyciel i komentarze są pobierane dopiero po otwarciu szczegółów; nieudane pobieranie można ponowić, otwierając ocenę ponownie. Średnie ważone oblicza `librus grades --average`; brak wyniku lub błąd pobierania średnich nie ukrywa ocen. Przekierowanie wejścia lub wyjścia zachowuje dotychczasową listę bez interakcji i dodatkowego pobierania średnich lub szczegółów.
+
+**plan lekcji.** `librus timetable` otwiera w terminalu obramowany plan od poniedziałku do piątku. Bloki lekcji mają odstępy wewnętrzne i zewnętrzne; każdy przedmiot otrzymuje własny kolor tła RGB. `--tomorrow` pokazuje jedną kolumnę z jutrzejszym dniem, także w weekend. ↑ ↓, PgUp/PgDn i Home/End przewijają plan, Q przywraca terminal. Długie nazwy przedmiotów są skracane do wielkich liter początkowych, a powtórzenia rozwijane. Przekierowanie wejścia lub wyjścia albo `TERM=dumb` zachowuje zwykłą listę lekcji. `NO_COLOR` wyłącza kolory. Odwołane lekcje mają ciemnoszare tło i przekreśloną nazwę. Przekreślenie działa w Windows Terminal, ale starsza konsola może go nie wyświetlać.
 
 **Logowanie.** `librus login` otwiera widoczne okno Edge na stronie logowania. Zaloguj się ręcznie; program nie pyta o hasło i go nie zapisuje. Po wykryciu sesji okno się zamyka, a sesja zostaje zapisana.
 

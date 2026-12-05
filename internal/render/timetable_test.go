@@ -14,7 +14,7 @@ func TestTimetable(t *testing.T) {
 	days := []librus.PlanDay{
 		{Date: monday, Slots: [][]librus.PlanLesson{
 			{
-				{LessonNo: "\x1b2", HourFrom: " 09:00\t", HourTo: "\x0009:45", Subject: "Język\n polski", Room: "  A\t12\x7f", IsCanceled: true},
+				{LessonNo: "\x1b2", HourFrom: " 09:00\t", HourTo: "\x0009:45", Subject: "Język\n polski", Room: "  A\t12\x7f", IsCanceled: true, IsSubstitutionClass: true},
 				{LessonNo: "2", HourFrom: "09:00", HourTo: "09:45", Subject: "Geografia", IsSubstitutionClass: true},
 			},
 			{{LessonNo: "3", Subject: "\t\x00", Room: "\x00"}},
