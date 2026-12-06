@@ -25,11 +25,12 @@ func main() {
 	defer stop()
 
 	deps := cli.Deps{
-		Store:     session.DefaultStore(),
-		Login:     browser.Login,
-		NewClient: librus.NewCommandClient,
-		Now:       time.Now,
-		Uninstall: uninstall.Run,
+		Store:                session.DefaultStore(),
+		Login:                browser.Login,
+		LoginWithCredentials: browser.LoginWithCredentials,
+		NewClient:            librus.NewCommandClient,
+		Now:                  time.Now,
+		Uninstall:            uninstall.Run,
 		Update: func(ctx context.Context) (string, error) {
 			return update.Run(ctx, version.Version)
 		},

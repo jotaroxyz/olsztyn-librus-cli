@@ -29,6 +29,19 @@ const profilePrefix = "librus-login-"
 // returns the cookies needed for the API. Headless Edge is blocked by the
 // school WAF, so the window must stay visible.
 func Login(ctx context.Context) (*session.State, error) {
+	return login(ctx, nil)
+}
+
+// LoginWithCredentials uses the same visible browser as manual login.
+func LoginWithCredentials(ctx context.Context, credentials *session.Credentials) (*session.State, error) {
+	if credentials == nil || credentials.Username == "" || credentials.Password == "" {
+		return nil, errors.New("brak zapisanych danych logowania; uruchom librus login")
+	}
+	copy := *credentials
+	return login(ctx, &copy)
+}
+
+func login(ctx context.Context, credentials *session.Credentials) (*session.State, error) {
 	edge, err := edgePath()
 	if err != nil {
 		return nil, err
@@ -40,12 +53,17 @@ func Login(ctx context.Context) (*session.State, error) {
 		return nil, fmt.Errorf("nie można utworzyć profilu przeglądarki: %w", err)
 	}
 	defer os.RemoveAll(profile)
+	if err := prepareProfile(profile); err != nil {
+		return nil, fmt.Errorf("nie można przygotować profilu przeglądarki: %w", err)
+	}
 
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.ExecPath(edge),
 		chromedp.Flag("headless", false),
 		chromedp.Flag("no-first-run", true),
 		chromedp.Flag("no-default-browser-check", true),
+		chromedp.Flag("password-store", false),
+		chromedp.Flag("disable-features", "site-per-process,Translate,BlinkGenPropertyTrees,PasswordManagerOnboarding,PasswordManagerEnableAutosignin,AutofillServerCommunication"),
 		chromedp.UserDataDir(profile),
 		chromedp.WindowSize(1280, 900),
 	)
@@ -57,7 +75,19 @@ func Login(ctx context.Context) (*session.State, error) {
 	loginCtx, cancel := context.WithTimeout(browserCtx, loginTimeout)
 	defer cancel()
 
+	capture := &credentialCapture{manual: credentials == nil, expected: credentials}
+	chromedp.ListenTarget(loginCtx, capture.event)
 	if err := chromedp.Run(loginCtx,
+		network.Enable().WithMaxPostDataSize(maxLoginPostSize),
+		chromedp.ActionFunc(func(ctx context.Context) error {
+			tree, err := page.GetFrameTree().Do(ctx)
+			if err == nil {
+				capture.mu.Lock()
+				capture.frame = tree.Frame.ID
+				capture.mu.Unlock()
+			}
+			return err
+		}),
 		chromedp.Navigate(librus.BaseURL+"/"),
 		chromedp.ActionFunc(func(ctx context.Context) error {
 			return page.BringToFront().Do(ctx)
@@ -81,6 +111,7 @@ func Login(ctx context.Context) (*session.State, error) {
 	defer ticker.Stop()
 
 	var lastErr error
+	submitted := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -94,6 +125,28 @@ func Login(ctx context.Context) (*session.State, error) {
 		case <-ticker.C:
 		}
 
+		if credentials != nil {
+			if _, failed := capture.result(); failed {
+				return nil, errors.New("zapisane dane logowania nie przywróciły dostępu; uruchom librus login")
+			}
+			if !submitted {
+				var result int
+				err := chromedp.Run(loginCtx, chromedp.ActionFunc(func(ctx context.Context) error {
+					var err error
+					result, err = submitCredentials(ctx, credentials)
+					return err
+				}))
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				if err != nil || result < 0 {
+					return nil, errUnsafeCredentials
+				}
+				submitted = result == 1
+			}
+		}
+
+		revision := capture.version()
 		cookies, err := readCookies(loginCtx)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -107,6 +160,19 @@ func Login(ctx context.Context) (*session.State, error) {
 
 		state := session.NewState(userAgent, cookies)
 		if _, err := librus.NewClient(state).Attendances(loginCtx); err == nil {
+			captured, confirmed, stable := capture.validated(revision)
+			if !stable {
+				continue
+			}
+			if credentials == nil {
+				state.Credentials = captured
+			} else {
+				if !submitted || !confirmed {
+					return nil, errors.New("zapisane dane logowania nie przywróciły dostępu; uruchom librus login")
+				}
+				copy := *credentials
+				state.Credentials = &copy
+			}
 			return state, nil
 		} else if errors.Is(err, librus.ErrUnauthorized) {
 			continue
@@ -114,6 +180,14 @@ func Login(ctx context.Context) (*session.State, error) {
 			lastErr = err
 		}
 	}
+}
+
+func prepareProfile(profile string) error {
+	path := filepath.Join(profile, "Default")
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(path, "Preferences"), []byte(`{"credentials_enable_service":false,"profile":{"password_manager_enabled":false},"autofill":{"profile_enabled":false,"credit_card_enabled":false}}`), 0o600)
 }
 
 // CleanupProfiles deletes profile directories left behind by a killed login.

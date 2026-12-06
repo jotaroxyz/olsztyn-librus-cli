@@ -23,6 +23,9 @@ import (
 func testStore(t *testing.T) *session.Store {
 	t.Helper()
 	dir := t.TempDir()
+	for _, key := range []string{"LOCALAPPDATA", "TMP", "TEMP"} {
+		t.Setenv(key, dir)
+	}
 	return &session.Store{
 		Path:       filepath.Join(dir, "session.dat"),
 		LegacyPath: filepath.Join(dir, "legacy.json"),

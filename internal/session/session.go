@@ -30,10 +30,16 @@ type Cookie struct {
 	Domain string `json:"domain"`
 }
 
+type Credentials struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
 type State struct {
-	Version   int      `json:"version"`
-	UserAgent string   `json:"user_agent"`
-	Cookies   []Cookie `json:"cookies"`
+	Version     int          `json:"version"`
+	UserAgent   string       `json:"user_agent"`
+	Cookies     []Cookie     `json:"cookies"`
+	Credentials *Credentials `json:"credentials,omitempty"`
 }
 
 // NewState returns a State with the current version.

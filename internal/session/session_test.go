@@ -27,6 +27,9 @@ func TestDefaultStorePaths(t *testing.T) {
 func testStore(t *testing.T) *Store {
 	t.Helper()
 	dir := t.TempDir()
+	for _, key := range []string{"LOCALAPPDATA", "TMP", "TEMP"} {
+		t.Setenv(key, dir)
+	}
 	return &Store{
 		Path:       filepath.Join(dir, "librus-cli", "session.dat"),
 		LegacyPath: filepath.Join(dir, "frekwencja", "session.json"),
@@ -39,6 +42,7 @@ func TestSaveLoadDelete(t *testing.T) {
 		Name: "DZIENNIKSID", Value: "secret-cookie-value",
 		Domain: "synergia.edukacja.olsztyn.eu",
 	}})
+	state.Credentials = &Credentials{Username: "remembered-user", Password: "remembered-secret"}
 	if err := store.Save(state); err != nil {
 		t.Fatal(err)
 	}
@@ -50,8 +54,8 @@ func TestSaveLoadDelete(t *testing.T) {
 	if !strings.HasPrefix(string(blob), magic) {
 		t.Fatalf("missing magic header")
 	}
-	if strings.Contains(string(blob), "secret-cookie-value") {
-		t.Fatalf("cookie value stored in plaintext")
+	if strings.Contains(string(blob), "secret-cookie-value") || strings.Contains(string(blob), "remembered-user") || strings.Contains(string(blob), "remembered-secret") {
+		t.Fatalf("session data stored in plaintext")
 	}
 
 	loaded, err := store.Load()
@@ -60,6 +64,10 @@ func TestSaveLoadDelete(t *testing.T) {
 	}
 	if loaded.UserAgent != "test-ua" || len(loaded.Cookies) != 1 || loaded.Cookies[0].Value != "secret-cookie-value" {
 		t.Fatalf("loaded = %+v", loaded)
+	}
+
+	if loaded.Credentials == nil || *loaded.Credentials != *state.Credentials {
+		t.Fatal("remembered credentials did not round trip")
 	}
 
 	if err := store.Delete(); err != nil {

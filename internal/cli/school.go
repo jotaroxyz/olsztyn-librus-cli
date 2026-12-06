@@ -14,6 +14,7 @@ import (
 
 	"librus/internal/librus"
 	"librus/internal/render"
+	"librus/internal/session"
 )
 
 func runSchool(ctx context.Context, command string, deps Deps, args []string, out, errOut io.Writer) int {
@@ -192,9 +193,52 @@ func schoolClient(ctx context.Context, deps Deps, errOut io.Writer) (*librus.Cli
 	if deps.NewClient == nil {
 		return nil, missingDependency(errOut, "klient API")
 	}
+	credentials := state.Credentials
+	if credentials != nil && credentials.Username != "" && credentials.Password != "" && deps.LoginWithCredentials == nil {
+		return nil, missingDependency(errOut, "automatyczne logowanie")
+	}
 	client := deps.NewClient(state)
+	if credentials != nil && credentials.Username != "" && credentials.Password != "" {
+		saved := *credentials
+		client.Reauthenticate = func(ctx context.Context) (*session.State, error) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			fmt.Fprintln(errOut, "Sesja wygasła. Loguję ponownie w oknie Edge…")
+			copy := saved
+			fresh, err := deps.LoginWithCredentials(ctx, &copy)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if errors.Is(err, context.Canceled) {
+				return nil, context.Canceled
+			}
+			if err != nil || fresh == nil || !usableCookies(fresh.Cookies) {
+				return nil, errors.New("nie udało się automatycznie zalogować; uruchom librus login")
+			}
+			replacement := *fresh
+			remembered := saved
+			replacement.Credentials = &remembered
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if err := deps.Store.Save(&replacement); err != nil {
+				return nil, fmt.Errorf("nie można zapisać odnowionej sesji: %w", err)
+			}
+			return &replacement, nil
+		}
+	}
 	fmt.Fprintln(errOut, "Pobieranie danych…")
 	return client, 0
+}
+
+func usableCookies(cookies []session.Cookie) bool {
+	for _, cookie := range cookies {
+		if cookie.Name != "" && cookie.Value != "" && cookie.Domain != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func reportRenderError(errOut io.Writer, err error) int {

@@ -156,10 +156,11 @@ type TimetablesResponse struct {
 }
 
 type Client struct {
-	BaseURL   string
-	UserAgent string
-	Cookies   []session.Cookie
-	HTTP      *http.Client
+	BaseURL        string
+	UserAgent      string
+	Cookies        []session.Cookie
+	HTTP           *http.Client
+	Reauthenticate func(context.Context) (*session.State, error)
 
 	command  bool
 	canRenew bool
@@ -252,10 +253,16 @@ func (c *Client) Timetables(ctx context.Context, weekStart string) (Timetable, e
 	return timetable, err
 }
 
-// a successful decode after replay validates the renewed session.
+// a successful decode after replay validates the replacement session.
 func getAPI[T any](c *Client, ctx context.Context, path string, decode func([]byte) (T, error)) (T, error) {
 	var zero T
 	resp, target, err := c.send(ctx, path, false)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		return zero, ctxErr
+	}
 	if err != nil {
 		return zero, err
 	}
@@ -264,34 +271,86 @@ func getAPI[T any](c *Client, ctx context.Context, path string, decode func([]by
 		return zero, ctxErr
 	}
 	if err == nil {
-		return decode(body)
+		value, decodeErr := decode(body)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return zero, ctxErr
+		}
+		return value, decodeErr
 	}
 	auth, expired := err.(*AuthError)
-	if !c.canRenew || !expired || auth.Code != "TokenIsExpired" ||
+	if !expired || (auth.Code != "TokenIsExpired" && auth.Code != "") ||
 		resp.Request == nil || !sameOrigin(target, resp.Request.URL) ||
 		!strings.HasPrefix(resp.Request.URL.EscapedPath(), gatewayPrefix) || !strings.HasPrefix(target.EscapedPath(), gatewayPrefix) {
 		return zero, err
 	}
-	old := c.savedOAuth(target.Hostname())
-	if old == "" {
-		return zero, err
-	}
-	c.canRenew = false
-	if renewed := c.renew(ctx, target, old); renewed != nil && ctx.Err() == nil {
-		trial := *c
-		trial.renewed = renewed
-		if body, retryErr := trial.get(ctx, path, true); retryErr == nil {
-			value, retryErr := decode(body)
-			if ctx.Err() == nil && retryErr == nil {
-				c.renewed = renewed
-				return value, nil
+	canReauthenticate := resp.Request.Response == nil && eligibleExpiry(body, err)
+	if c.canRenew && auth.Code == "TokenIsExpired" {
+		if old := c.savedOAuth(target.Hostname()); old != "" {
+			c.canRenew = false
+			if renewed := c.renew(ctx, target, old); renewed != nil && ctx.Err() == nil {
+				trial := *c
+				trial.renewed = renewed
+				body, retryErr := trial.get(ctx, path, true)
+				canReauthenticate = canReauthenticate && eligibleExpiry(body, retryErr)
+				if retryErr == nil {
+					var value T
+					value, retryErr = decode(body)
+					if ctx.Err() == nil && retryErr == nil {
+						c.renewed = renewed
+						return value, nil
+					}
+				}
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return zero, ctxErr
+				}
+				if c.Reauthenticate != nil && !canReauthenticate {
+					return zero, retryErr
+				}
 			}
 		}
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return zero, ctxErr
 	}
-	return zero, err
+	if !canReauthenticate || c.Reauthenticate == nil {
+		return zero, err
+	}
+	reauthenticate := c.Reauthenticate
+	c.Reauthenticate = nil
+	state, reauthErr := reauthenticate(ctx)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return zero, ctxErr
+	}
+	if reauthErr != nil {
+		return zero, reauthErr
+	}
+	if state == nil || len(state.Cookies) == 0 {
+		return zero, ErrUnauthorized
+	}
+	trial := *c
+	trial.Cookies, trial.UserAgent, trial.renewed = state.Cookies, state.UserAgent, nil
+	body, reauthErr = trial.get(ctx, path, true)
+	var value T
+	if reauthErr == nil {
+		value, reauthErr = decode(body)
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return zero, ctxErr
+	}
+	if reauthErr != nil {
+		return zero, reauthErr
+	}
+	c.Cookies, c.UserAgent, c.renewed = trial.Cookies, trial.UserAgent, nil
+	return value, nil
+}
+
+func eligibleExpiry(body []byte, err error) bool {
+	auth, ok := err.(*AuthError)
+	if !ok || (auth.Code != "TokenIsExpired" && auth.Code != "") {
+		return false
+	}
+	var payload map[string]json.RawMessage
+	return json.Unmarshal(body, &payload) == nil && payload != nil
 }
 
 func (c *Client) get(ctx context.Context, path string, direct bool) ([]byte, error) {
@@ -382,7 +441,7 @@ func readResponse(resp *http.Response, path string) ([]byte, error) {
 		return nil, err
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
-		return nil, &AuthError{Code: authCode(body)}
+		return body, &AuthError{Code: authCode(body)}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, &HTTPError{Status: resp.StatusCode, Path: path}

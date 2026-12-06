@@ -25,16 +25,17 @@ const ExitInterrupted = 130
 // Deps keeps the command layer testable: main supplies the real dependencies,
 // tests can supply fakes.
 type Deps struct {
-	Store        *session.Store
-	Login        func(context.Context) (*session.State, error)
-	NewClient    func(*session.State) *librus.Client
-	Now          func() time.Time
-	Uninstall    func(context.Context, *session.Store) error
-	Update       func(context.Context) (string, error)
-	NotifyUpdate func(context.Context, io.Writer)
-	Stdin        io.Reader
-	Stdout       io.Writer
-	Stderr       io.Writer
+	Store                *session.Store
+	Login                func(context.Context) (*session.State, error)
+	LoginWithCredentials func(context.Context, *session.Credentials) (*session.State, error)
+	NewClient            func(*session.State) *librus.Client
+	Now                  func() time.Time
+	Uninstall            func(context.Context, *session.Store) error
+	Update               func(context.Context) (string, error)
+	NotifyUpdate         func(context.Context, io.Writer)
+	Stdin                io.Reader
+	Stdout               io.Writer
+	Stderr               io.Writer
 }
 
 func Run(ctx context.Context, args []string, deps Deps) int {
@@ -104,12 +105,53 @@ func runLogin(ctx context.Context, deps Deps, args []string, out, errOut io.Writ
 		fmt.Fprintln(errOut, "Błąd: nie udało się odczytać sesji.")
 		return 1
 	}
+	candidate := state.Credentials
+	state.Credentials = nil
+	available := candidate != nil && candidate.Username != "" && candidate.Password != ""
+	if available {
+		input := deps.Stdin
+		if input == nil {
+			input = os.Stdin
+		}
+		fmt.Fprint(errOut, "Zapisać login i hasło, aby automatycznie logować się po wygaśnięciu sesji? [t/N] ")
+		if rememberCredentials(ctx, input) {
+			copy := *candidate
+			state.Credentials = &copy
+		}
+	}
+	if ctx.Err() != nil {
+		state.Credentials = nil
+		return ExitInterrupted
+	}
 	if err := deps.Store.Save(state); err != nil {
 		fmt.Fprintln(errOut, "Błąd zapisu sesji:", err)
 		return 1
 	}
 	fmt.Fprintln(out, "Zalogowano. Sesja zapisana.")
+	if !available {
+		fmt.Fprintln(out, "Dane logowania niedostępne do zapamiętania. Zapisano tylko sesję.")
+	}
 	return 0
+}
+
+func rememberCredentials(ctx context.Context, input io.Reader) bool {
+	answer := make(chan bool, 1)
+	go func() {
+		scanner := bufio.NewScanner(input)
+		scanner.Buffer(make([]byte, 256), 1024)
+		yes := false
+		if scanner.Scan() {
+			value := strings.ToLower(strings.TrimSpace(scanner.Text()))
+			yes = scanner.Err() == nil && (value == "t" || value == "tak")
+		}
+		answer <- yes
+	}()
+	select {
+	case <-ctx.Done():
+		return false
+	case yes := <-answer:
+		return ctx.Err() == nil && yes
+	}
 }
 
 func runLogout(deps Deps, args []string, out, errOut io.Writer) int {

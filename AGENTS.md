@@ -7,8 +7,10 @@ the contribution rules. Read both before changing behaviour.
 ## What this is
 
 A Windows-only Go CLI for the Olsztyn Librus instance. `login` opens Edge, the
-user signs in by hand, and the resulting cookies are captured and sealed. The
-other commands replay that session against the school's web API.
+user signs in by hand, and the resulting cookies are captured and sealed. the
+user may also consent to remembering captured credentials for one automatic
+browser login after session expiry. other commands replay that session against
+the school's web API.
 
 ## Hard constraints
 
@@ -54,7 +56,7 @@ migration.
 | `internal/appdata` | where the data directory is (`Dir`, `File`, file modes) | read, write, delete |
 | `internal/session` | `session.dat`, the DPAPI seal, legacy migration | phrase a failure for the user |
 | `internal/update` | `update.json`, the cached notice, the fresh release check, the browser handoff | execute an installer |
-| `internal/browser` | Edge discovery, the throwaway profile, cookie capture | seal or store the session |
+| `internal/browser` | Edge discovery, the throwaway profile, cookie and local-form credential capture, browser sign-in | seal or store the session |
 | `internal/librus` | API client, name resolution, aggregation, month/semester parsing, the percent and label strings | compose the report |
 | `internal/render` | every character of the report, including its warnings and title | fetch, compute statistics |
 | `internal/cli` | command parsing, `Deps`, error→sentence mapping, exit codes | know about chromedp |
@@ -76,6 +78,19 @@ Do not introduce a cycle.
 `librus.NewClient(state).Attendances` and waiting for a nil error. Anything else
 keeps polling, so a session whose attendance list comes back `null` times out
 instead of being saved.
+
+- captured credentials remain in memory until cli obtains explicit consent;
+  only `t` or `tak` retains them. a new session without consent replaces old
+  remembered credentials. external IdP login remains session-only.
+- optional credentials share the existing DPAPI-encrypted `session.dat` and
+  version-1 format; logout and uninstall delete them with the session.
+- credential recovery is injected through `Deps.LoginWithCredentials` and
+  `Client.Reauthenticate`. eligible same-origin gateway expiry tries portal
+  renewal first, then at most one browser sign-in per command. replay only the
+  failed request; preserve retry budgets and client caches. browser-validated
+  replacement sessions are saved before returning to the client; replay must
+  decode successfully before the client adopts them. cookie-only renewal stays
+  in memory. never expose raw automatic-login errors or credentials.
 
 ## Data rules
 
