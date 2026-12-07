@@ -8,7 +8,8 @@ AppName=Librus CLI
 AppVersion={#AppVersion}
 AppVerName=Librus CLI {#AppVersion}
 AppPublisher=librus-cli (nieoficjalne)
-DefaultDirName={localappdata}\librus-cli
+DefaultDirName={localappdata}\jotaroxyz\librus-cli
+UsePreviousAppDir=no
 DefaultGroupName=Librus CLI
 DisableProgramGroupPage=yes
 DisableDirPage=yes
@@ -27,83 +28,135 @@ VersionInfoVersion={#AppVersion}.0
 [Files]
 Source: "..\dist\librus.exe"; DestDir: "{app}"; Flags: ignoreversion
 
-[Run]
-Filename: "{cmd}"; Parameters: "/k ""{app}\librus.exe"" --help"; Description: "Uruchom librus-cli w nowym terminalu"; Flags: postinstall nowait skipifsilent
-
 [Code]
-function NeedsAddPath(Entry: string): Boolean;
+function AddToUserPath(): Boolean;
 var
-  Path: string;
+  Path, Entry: string;
 begin
-  if not RegQueryStringValue(HKCU, 'Environment', 'Path', Path) then
+  Result := False;
+  if RegValueExists(HKCU, 'Environment', 'Path') then
+  begin
+    if not RegQueryStringValue(HKCU, 'Environment', 'Path', Path) then
+      Exit;
+  end
+  else
+    Path := '';
+  Entry := ExpandConstant('{app}');
+  if Pos(';' + Uppercase(Entry) + ';', ';' + Uppercase(Path) + ';') <> 0 then
   begin
     Result := True;
     Exit;
   end;
-  Result := Pos(';' + Uppercase(Entry) + ';', ';' + Uppercase(Path) + ';') = 0;
-end;
-
-procedure AddToUserPath();
-var
-  Path, Entry: string;
-begin
-  Entry := ExpandConstant('{app}');
-  if not NeedsAddPath(Entry) then
-    Exit;
-  if RegQueryStringValue(HKCU, 'Environment', 'Path', Path) and (Path <> '') then
-  begin
-    if Path[Length(Path)] <> ';' then
-      Path := Path + ';';
-    Path := Path + Entry;
-  end
+  if Path <> '' then
+    Path := Entry + ';' + Path
   else
     Path := Entry;
-  RegWriteExpandStringValue(HKCU, 'Environment', 'Path', Path);
+  Result := RegWriteExpandStringValue(HKCU, 'Environment', 'Path', Path);
 end;
 
-procedure RemoveFromUserPath();
+function RemoveFromUserPath(Entry: string): Boolean;
 var
-  Path, Entry, NewPath, Part: string;
-  I: Integer;
+  Path, NewPath, Part: string;
+  I, Start: Integer;
+  HasPart: Boolean;
 begin
-  Entry := ExpandConstant('{app}');
-  if not RegQueryStringValue(HKCU, 'Environment', 'Path', Path) then
+  Result := True;
+  if not RegValueExists(HKCU, 'Environment', 'Path') then
+    Exit;
+  Result := RegQueryStringValue(HKCU, 'Environment', 'Path', Path);
+  if not Result then
     Exit;
   NewPath := '';
+  HasPart := False;
   I := 1;
-  while I <= Length(Path) do
+  while I <= Length(Path) + 1 do
   begin
-    Part := '';
-    while (I <= Length(Path)) and (Path[I] <> ';') do
+    Start := I;
+    while I <= Length(Path) do
     begin
-      Part := Part + Path[I];
+      if Path[I] = ';' then
+        Break;
       I := I + 1;
     end;
-    if (Part <> '') and (CompareText(Part, Entry) <> 0) then
+    Part := Copy(Path, Start, I - Start);
+    if CompareText(Part, Entry) <> 0 then
     begin
-      if NewPath <> '' then
+      if HasPart then
         NewPath := NewPath + ';';
       NewPath := NewPath + Part;
+      HasPart := True;
     end;
     I := I + 1;
   end;
   if NewPath <> Path then
   begin
-    if NewPath = '' then
-      RegDeleteValue(HKCU, 'Environment', 'Path')
+    if not HasPart then
+      Result := RegDeleteValue(HKCU, 'Environment', 'Path')
     else
-      RegWriteExpandStringValue(HKCU, 'Environment', 'Path', NewPath);
+      Result := RegWriteExpandStringValue(HKCU, 'Environment', 'Path', NewPath);
+  end;
+end;
+
+function MigrateLegacySession(LegacyDir, NewDir: string): Boolean;
+var
+  OldSession, NewSession: string;
+begin
+  OldSession := AddBackslash(LegacyDir) + 'session.dat';
+  NewSession := AddBackslash(NewDir) + 'session.dat';
+  Result := not FileExists(OldSession) or FileExists(NewSession) or
+    FileCopy(OldSession, NewSession, False);
+end;
+
+procedure CleanupLegacyInstall();
+var
+  LegacyDir, Problems: string;
+  CanDelete: Boolean;
+begin
+  LegacyDir := ExpandConstant('{localappdata}\librus-cli');
+  if Pos(Uppercase(AddBackslash(ExpandFileName(LegacyDir))),
+    Uppercase(AddBackslash(ExpandFileName(ExpandConstant('{app}'))))) = 1 then
+  begin
+    Problems := 'Nie można usunąć starego katalogu, ponieważ zawiera bieżącą instalację: ' + LegacyDir + '.';
+  end
+  else
+  begin
+    Problems := '';
+    CanDelete := MigrateLegacySession(LegacyDir, ExpandConstant('{app}'));
+    if not CanDelete then
+      Problems := 'Nie można przenieść zapisanej sesji do nowej instalacji.' + #13#10;
+    if CanDelete and DirExists(LegacyDir) then
+    begin
+      if not DelTree(LegacyDir, True, True, True) then
+        Problems := Problems + 'Nie można usunąć starego katalogu: ' + LegacyDir + '.' + #13#10;
+    end;
+    if not RemoveFromUserPath(LegacyDir) then
+      Problems := Problems + 'Nie można usunąć starego wpisu z PATH użytkownika: ' + LegacyDir + '.';
+  end;
+  if Problems <> '' then
+  begin
+    Log(Problems);
+    MsgBox('Zainstalowano program, ale nie ukończono porządkowania poprzedniej instalacji.' + #13#10 +
+      Problems, mbError, MB_OK);
   end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
-    AddToUserPath();
+  begin
+    if AddToUserPath() then
+      CleanupLegacyInstall()
+    else
+      MsgBox('Zainstalowano program, ale nie można dodać nowego katalogu do PATH użytkownika. ' +
+        'Nie usunięto poprzedniej instalacji.', mbError, MB_OK);
+  end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usPostUninstall then
-    RemoveFromUserPath();
+  begin
+    if not RemoveFromUserPath(ExpandConstant('{app}')) then
+      MsgBox('Nie można usunąć katalogu programu z PATH użytkownika.', mbError, MB_OK);
+  end;
 end;

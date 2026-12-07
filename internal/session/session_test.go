@@ -14,13 +14,17 @@ import (
 )
 
 func TestDefaultStorePaths(t *testing.T) {
-	t.Setenv("LOCALAPPDATA", t.TempDir())
+	base := t.TempDir()
+	t.Setenv("LOCALAPPDATA", base)
 	store := DefaultStore()
 	if want := appdata.File("session.dat"); store.Path != want {
 		t.Fatalf("Path = %q, want %q", store.Path, want)
 	}
-	if !strings.HasSuffix(store.LegacyPath, filepath.Join("frekwencja", "session.json")) {
-		t.Fatalf("LegacyPath = %q", store.LegacyPath)
+	if want := filepath.Join(base, "jotaroxyz", "librus-cli", "session.dat"); store.Path != want {
+		t.Fatalf("Path = %q, want %q", store.Path, want)
+	}
+	if want := filepath.Join(base, "frekwencja", "session.json"); store.LegacyPath != want {
+		t.Fatalf("LegacyPath = %q, want %q", store.LegacyPath, want)
 	}
 }
 
@@ -30,10 +34,7 @@ func testStore(t *testing.T) *Store {
 	for _, key := range []string{"LOCALAPPDATA", "TMP", "TEMP"} {
 		t.Setenv(key, dir)
 	}
-	return &Store{
-		Path:       filepath.Join(dir, "librus-cli", "session.dat"),
-		LegacyPath: filepath.Join(dir, "frekwencja", "session.json"),
-	}
+	return DefaultStore()
 }
 
 func TestSaveLoadDelete(t *testing.T) {

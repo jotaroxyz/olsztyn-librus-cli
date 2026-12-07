@@ -29,6 +29,11 @@ func BaseDir() string {
 
 // Dir returns the app data directory.
 func Dir() string {
+	return filepath.Join(BaseDir(), "jotaroxyz", dirName)
+}
+
+// LegacyDir returns the previous app data directory.
+func LegacyDir() string {
 	return filepath.Join(BaseDir(), dirName)
 }
 
