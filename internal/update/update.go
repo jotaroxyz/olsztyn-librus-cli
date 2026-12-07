@@ -1,4 +1,4 @@
-// Package update checks GitHub for newer releases and opens installer links.
+// Package update checks GitHub for newer releases and stages explicit updates.
 package update
 
 import (

@@ -235,20 +235,21 @@ func runUpdate(ctx context.Context, deps Deps, args []string, out, errOut io.Wri
 		return missingDependency(errOut, "aktualizacja")
 	}
 
+	fmt.Fprintln(errOut, "Sprawdzanie i pobieranie aktualizacji…")
 	url, err := deps.Update(ctx)
 	switch {
+	case url != "" && err == nil:
+		fmt.Fprintln(out, "Uruchomiono aktualizację. Instalator rozpocznie pracę po zakończeniu polecenia.")
 	case ctx.Err() != nil || errors.Is(err, context.Canceled):
 		return ExitInterrupted
 	case err != nil && url != "":
-		fmt.Fprintf(errOut, "Błąd: nie udało się otworzyć przeglądarki. Pobierz i uruchom instalator ręcznie: %s\n", url)
+		fmt.Fprintf(errOut, "Błąd: nie udało się pobrać lub uruchomić instalatora. Pobierz i uruchom instalator ręcznie: %s\n", url)
 		return 1
 	case err != nil:
 		fmt.Fprintln(errOut, "Błąd: nie udało się odczytać poprawnych danych o najnowszym wydaniu z GitHuba.")
 		return 1
-	case url == "":
-		fmt.Fprintln(out, "Brak nowszej wersji.")
 	default:
-		fmt.Fprintln(out, "Otwarto link do instalatora w domyślnej przeglądarce. Po pobraniu uruchom instalator ręcznie.")
+		fmt.Fprintln(out, "Brak nowszej wersji.")
 	}
 	return 0
 }
@@ -423,7 +424,7 @@ Polecenia:
   timetable    Pokaż plan tygodnia (z --tomorrow: jutro, z --d: wybrany zakres)
   exams        Pokaż nadchodzące sprawdziany i egzaminy
   homework     Pokaż zadania domowe według terminu oddania
-  update       Sprawdź dostępność aktualizacji i otwórz link do instalatora
+  update       Pobierz i zainstaluj nowszą wersję
   uninstall    Usuń program i wszystkie dane
   help         Pokaż tę pomoc
 
@@ -448,8 +449,8 @@ func logoutUsage(w io.Writer) {
 func updateUsage(w io.Writer) {
 	fmt.Fprint(w, `Użycie: librus update
 
-  Sprawdza w GitHubie, czy jest nowsza wersja, i otwiera link do instalatora
-  w domyślnej przeglądarce. Po pobraniu uruchom instalator ręcznie.
+  Sprawdza w GitHubie, czy jest nowsza wersja, pobiera ją i uruchamia instalator
+  po zakończeniu polecenia. Instalator pokazuje postęp i zachowuje sesję.
 `)
 }
 

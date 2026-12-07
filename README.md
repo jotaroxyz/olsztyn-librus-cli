@@ -34,7 +34,7 @@ Po instalacji otwórz **nowy** terminal — dopiero wtedy zadziała `librus`.
 | `librus exams` | Pokazuje terminy od dziś (czasu warszawskiego); rozpoznaje sprawdziany i egzaminy po słowach w kategorii lub treści. |
 | `librus homework` | Pokazuje zadania według terminu oddania, bez terminu na końcu. Nie pobiera załączników. |
 | `librus logout` | Usuwa zapisaną sesję i zapamiętane dane logowania. |
-| `librus update` | Sprawdza w GitHubie, czy jest nowsza wersja, i otwiera link do instalatora. |
+| `librus update` | Sprawdza w GitHubie, czy jest nowsza wersja, pobiera ją i uruchamia instalator. |
 | `librus uninstall` | Usuwa program, wpis PATH i wszystkie dane. |
 
 Przykłady:
@@ -94,9 +94,9 @@ Domyślnie: `(obecności + spóźnienia) / (obecności + spóźnienia + nieobecn
 
 ## Aktualizacje
 
-`librus update` sprawdza najnowsze wydanie w GitHubie bez logowania i bez użycia pamięci podręcznej. Jeśli jest nowsza wersja, otwiera link do jej pliku `librus-setup.exe` w domyślnej przeglądarce. Jeśli nie uda się otworzyć przeglądarki, program wypisze link. Po pobraniu uruchom zwykły instalator ręcznie. Instalator nie wymaga uprawnień administratora i zachowuje zapisaną sesję.
+`librus update` sprawdza najnowsze wydanie w GitHubie bez logowania i bez użycia pamięci podręcznej. Jeśli jest nowsza wersja, pobiera jej plik `librus-setup.exe` do osobnego katalogu tymczasowego i uruchamia instalator po zakończeniu polecenia. Instalator pokazuje postęp, zastępuje poprzednią instalację i zachowuje zapisaną sesję. Nie wymaga uprawnień administratora, nie zamyka automatycznie aplikacji ani nie uruchamia ponownie komputera. Po zakończeniu instalatora pliki tymczasowe są usuwane. Jeśli pobranie lub uruchomienie się nie powiedzie, program wypisze link do ręcznej instalacji.
 
-Automatyczne sprawdzanie odbywa się najwyżej raz na 15 minut. Powiadomienie zawiera link do pobrania. Pomoc globalna, `update`, `uninstall` i przerwane polecenia pomijają automatyczne sprawdzanie. Pomoc dla innych poleceń i błędne opcje mogą wyświetlić powiadomienie. Błędy automatycznego sprawdzania nie przerywają polecenia.
+Automatyczne sprawdzanie odbywa się najwyżej raz na 15 minut i nigdy nie instaluje aktualizacji. Powiadomienie zawiera link do pobrania. Pomoc globalna, `update`, `uninstall` i przerwane polecenia pomijają automatyczne sprawdzanie. Pomoc dla innych poleceń i błędne opcje mogą wyświetlić powiadomienie. Błędy automatycznego sprawdzania nie przerywają polecenia.
 
 ## Build
 
@@ -105,6 +105,8 @@ Wymagania: Windows, Go 1.27+ i Inno Setup 6.
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
+
+Uruchomienie polecenia z wersji przenośnej instaluje program w `%LOCALAPPDATA%\librus-cli`. Przenośny plik `librus.exe` pozostaje w dotychczasowym katalogu.
 
 Wersja pochodzi z `internal/version/version.go`.
 

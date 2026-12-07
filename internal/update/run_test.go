@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -118,16 +119,25 @@ func TestRunCancellation(t *testing.T) {
 		}
 	})
 
-	t.Run("during handoff", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		stubServer(t, tagHandler("v2.0.0"))
-		url, err := run(ctx, "1.0.0", func(context.Context, string) error {
-			cancel()
-			return nil
+	for _, failed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("handoff failed=%t", failed), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			stubServer(t, tagHandler("v2.0.0"))
+			url, err := run(ctx, "1.0.0", func(context.Context, string) error {
+				cancel()
+				if failed {
+					return errors.New("launch failed")
+				}
+				return nil
+			})
+			if failed {
+				if url != "" || !errors.Is(err, context.Canceled) {
+					t.Fatalf("URL=%q err=%v; want cancellation and no URL", url, err)
+				}
+			} else if url != installerURL+"v2.0.0/librus-setup.exe" || err != nil {
+				t.Fatalf("URL=%q err=%v; want successful handoff", url, err)
+			}
 		})
-		if url != "" || !errors.Is(err, context.Canceled) {
-			t.Fatalf("URL=%q err=%v; want cancellation and no URL", url, err)
-		}
-	})
+	}
 }

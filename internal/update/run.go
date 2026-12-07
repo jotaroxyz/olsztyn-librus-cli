@@ -27,6 +27,9 @@ func run(ctx context.Context, current string, open func(context.Context, string)
 
 	url := releasesURL + "/download/" + tag + "/librus-setup.exe"
 	err = open(ctx, url)
+	if err == nil {
+		return url, nil
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return "", ctxErr
 	}

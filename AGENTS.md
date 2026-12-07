@@ -45,9 +45,11 @@ on uninstall.
 Nothing may remove that directory: `os.RemoveAll(appdata.Dir())` would delete the
 running executable and the uninstaller before it can be launched. Data is deleted
 file by file, each by the package that owns it; `internal/uninstall` has a test
-that locks this. The only directory anything removes is the legacy
-`%LOCALAPPDATA%\frekwencja`, which `session` owns and deletes after a successful
-migration.
+that locks this. session owns the legacy `%LOCALAPPDATA%\frekwencja` directory
+and deletes it after a successful migration. explicit updates stage the fixed
+release installer in a unique temporary directory outside the install directory.
+the detached helper waits for the cli to exit, waits for the installer, then
+removes only that staging directory.
 
 ## Layout and ownership
 
@@ -55,7 +57,7 @@ migration.
 | --- | --- | --- |
 | `internal/appdata` | where the data directory is (`Dir`, `File`, file modes) | read, write, delete |
 | `internal/session` | `session.dat`, the DPAPI seal, legacy migration | phrase a failure for the user |
-| `internal/update` | `update.json`, the cached notice, the fresh release check, the browser handoff | execute an installer |
+| `internal/update` | `update.json`, the cached notice, the fresh release check, explicit installer download and handoff | install from automatic notices |
 | `internal/browser` | Edge discovery, the throwaway profile, cookie and local-form credential capture, browser sign-in | seal or store the session |
 | `internal/librus` | API client, name resolution, aggregation, month/semester parsing, the percent and label strings | compose the report |
 | `internal/render` | every character of the report, including its warnings and title | fetch, compute statistics |
