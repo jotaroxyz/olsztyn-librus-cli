@@ -33,6 +33,8 @@ type Deps struct {
 	Uninstall            func(context.Context, *session.Store) error
 	Update               func(context.Context) (string, error)
 	NotifyUpdate         func(context.Context, io.Writer)
+	CheckInstallConflict func() (bool, error)
+	ConvertInstallation  func(context.Context) error
 	Stdin                io.Reader
 	Stdout               io.Writer
 	Stderr               io.Writer
@@ -46,6 +48,21 @@ func Run(ctx context.Context, args []string, deps Deps) int {
 	errOut := deps.Stderr
 	if errOut == nil {
 		errOut = os.Stderr
+	}
+
+	if len(args) > 0 && args[0] == "--convert" {
+		return runConvert(ctx, deps, args[1:], out, errOut)
+	}
+	if deps.CheckInstallConflict != nil {
+		conflict, err := deps.CheckInstallConflict()
+		if err != nil {
+			fmt.Fprintln(errOut, "Nie można sprawdzić wpisów PATH:", err)
+			return 1
+		}
+		if conflict {
+			fmt.Fprintln(errOut, "Wykryto starą i nową instalację librus-cli. Uruchom: librus --convert.")
+			return 1
+		}
 	}
 
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
@@ -83,6 +100,24 @@ func dispatch(ctx context.Context, command string, rest []string, deps Deps, out
 		usage(errOut)
 		return 1
 	}
+}
+
+func runConvert(ctx context.Context, deps Deps, args []string, out, errOut io.Writer) int {
+	if done, code := parseFlags(commandFlags("convert"), args, convertUsage, out, errOut); done {
+		return code
+	}
+	if deps.ConvertInstallation == nil {
+		return missingDependency(errOut, "konwersja instalacji")
+	}
+	if err := deps.ConvertInstallation(ctx); err != nil {
+		if errors.Is(err, context.Canceled) {
+			return ExitInterrupted
+		}
+		fmt.Fprintln(errOut, "Nie można usunąć starej instalacji:", err)
+		return 1
+	}
+	fmt.Fprintln(out, "Usunięto ślady starej instalacji.")
+	return 0
 }
 
 func runLogin(ctx context.Context, deps Deps, args []string, out, errOut io.Writer) int {
@@ -434,8 +469,13 @@ Opcje frekwencji:
 
 Globalne:
   --version    Pokaż wersję
+  --convert    Usuń starą instalację i jej wpisy PATH
   --help       Pokaż pomoc
 `)
+}
+
+func convertUsage(w io.Writer) {
+	fmt.Fprintln(w, "Użycie: librus --convert")
 }
 
 func loginUsage(w io.Writer) {

@@ -63,6 +63,77 @@ func TestHelpAndVersion(t *testing.T) {
 	}
 }
 
+func TestInstallConflictBlocksBeforeDispatch(t *testing.T) {
+	called := false
+	code, out, errOut := runCLI(t, []string{"--help"}, Deps{
+		CheckInstallConflict: func() (bool, error) {
+			called = true
+			return true, nil
+		},
+		NotifyUpdate: func(context.Context, io.Writer) {
+			t.Fatal("update notification ran after an installation conflict")
+		},
+	})
+	if !called || code != 1 || out != "" || errOut != "Wykryto starą i nową instalację librus-cli. Uruchom: librus --convert.\n" {
+		t.Fatalf("code=%d out=%q err=%q called=%v", code, out, errOut, called)
+	}
+}
+
+func TestInstallConflictCheckFailureStopsDispatch(t *testing.T) {
+	checkErr := fmt.Errorf("registry unavailable")
+	code, out, errOut := runCLI(t, []string{"frekwencja"}, Deps{
+		CheckInstallConflict: func() (bool, error) { return false, checkErr },
+		Store:                testStore(t),
+	})
+	if code != 1 || out != "" || !strings.Contains(errOut, "Nie można sprawdzić wpisów PATH: registry unavailable") {
+		t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
+	}
+}
+
+func TestConvertBypassesInstallConflictAndNotification(t *testing.T) {
+	conflictChecked := false
+	converted := false
+	notified := false
+	code, out, errOut := runCLI(t, []string{"--convert"}, Deps{
+		CheckInstallConflict: func() (bool, error) {
+			conflictChecked = true
+			return true, nil
+		},
+		ConvertInstallation: func(context.Context) error {
+			converted = true
+			return nil
+		},
+		NotifyUpdate: func(context.Context, io.Writer) { notified = true },
+	})
+	if code != 0 || out != "Usunięto ślady starej instalacji.\n" || errOut != "" || conflictChecked || !converted || notified {
+		t.Fatalf("code=%d out=%q err=%q checked=%v converted=%v notified=%v", code, out, errOut, conflictChecked, converted, notified)
+	}
+}
+
+func TestConvertArgumentError(t *testing.T) {
+	converted := false
+	code, out, errOut := runCLI(t, []string{"--convert", "extra"}, Deps{
+		ConvertInstallation: func(context.Context) error {
+			converted = true
+			return nil
+		},
+	})
+	if code != 1 || out != "" || !strings.Contains(errOut, "nieoczekiwany argument: extra") || converted {
+		t.Fatalf("code=%d out=%q err=%q converted=%v", code, out, errOut, converted)
+	}
+}
+
+func TestConvertCancellationIsInterrupted(t *testing.T) {
+	notified := false
+	code, out, errOut := runCLI(t, []string{"--convert"}, Deps{
+		ConvertInstallation: func(context.Context) error { return context.Canceled },
+		NotifyUpdate:        func(context.Context, io.Writer) { notified = true },
+	})
+	if code != ExitInterrupted || out != "" || errOut != "" || notified {
+		t.Fatalf("code=%d out=%q err=%q notified=%v", code, out, errOut, notified)
+	}
+}
+
 func TestFrekwencjaRequiresLogin(t *testing.T) {
 	code, _, errOut := runCLI(t, []string{"frekwencja"}, Deps{Store: testStore(t)})
 	if code != 1 {

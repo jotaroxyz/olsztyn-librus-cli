@@ -29,12 +29,77 @@ VersionInfoVersion={#AppVersion}.0
 Source: "..\dist\librus.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Code]
+function ExpandEnvironmentStrings(Source, Dest: string; Size: LongWord): LongWord;
+  external 'ExpandEnvironmentStringsW@kernel32.dll stdcall';
+
+function PathKey(Path: string): string;
+var
+  Size: LongWord;
+begin
+  Path := Trim(Path);
+  Size := ExpandEnvironmentStrings(Path, '', 0);
+  if Size > 0 then
+  begin
+    Result := StringOfChar(#0, Size);
+    if ExpandEnvironmentStrings(Path, Result, Size) = Size then
+      SetLength(Result, Size - 1)
+    else
+      Result := Path;
+  end
+  else
+    Result := Path;
+  Result := Trim(RemoveQuotes(Trim(Result)));
+  StringChangeEx(Result, '/', '\', True);
+  while Length(Result) > 3 do
+  begin
+    if Result[Length(Result)] <> '\' then
+      Break;
+    Delete(Result, Length(Result), 1);
+  end;
+end;
+
+function FilterPath(Path, Entry: string; var HasPart: Boolean): string;
+var
+  Part, Key: string;
+  I, Start: Integer;
+  Quoted: Boolean;
+begin
+  Result := '';
+  HasPart := False;
+  Key := PathKey(Entry);
+  I := 1;
+  while I <= Length(Path) + 1 do
+  begin
+    Start := I;
+    Quoted := False;
+    while I <= Length(Path) do
+    begin
+      if Path[I] = '"' then
+        Quoted := not Quoted
+      else if (Path[I] = ';') and not Quoted then
+        Break;
+      I := I + 1;
+    end;
+    Part := Copy(Path, Start, I - Start);
+    if CompareText(PathKey(Part), Key) <> 0 then
+    begin
+      if HasPart then
+        Result := Result + ';';
+      Result := Result + Part;
+      HasPart := True;
+    end;
+    I := I + 1;
+  end;
+end;
+
 function AddToUserPath(): Boolean;
 var
-  Path, Entry: string;
+  Path, NewPath, Entry: string;
+  HasPath, HasPart: Boolean;
 begin
   Result := False;
-  if RegValueExists(HKCU, 'Environment', 'Path') then
+  HasPath := RegValueExists(HKCU, 'Environment', 'Path');
+  if HasPath then
   begin
     if not RegQueryStringValue(HKCU, 'Environment', 'Path', Path) then
       Exit;
@@ -42,22 +107,25 @@ begin
   else
     Path := '';
   Entry := ExpandConstant('{app}');
-  if Pos(';' + Uppercase(Entry) + ';', ';' + Uppercase(Path) + ';') <> 0 then
+  if Pos(';', Entry) <> 0 then
+    Entry := '"' + Entry + '"';
+  NewPath := Entry;
+  if HasPath then
   begin
-    Result := True;
-    Exit;
+    NewPath := FilterPath(Path, Entry, HasPart);
+    if HasPart then
+      NewPath := Entry + ';' + NewPath
+    else
+      NewPath := Entry;
   end;
-  if Path <> '' then
-    Path := Entry + ';' + Path
-  else
-    Path := Entry;
-  Result := RegWriteExpandStringValue(HKCU, 'Environment', 'Path', Path);
+  Result := NewPath = Path;
+  if not Result then
+    Result := RegWriteExpandStringValue(HKCU, 'Environment', 'Path', NewPath);
 end;
 
 function RemoveFromUserPath(Entry: string): Boolean;
 var
-  Path, NewPath, Part: string;
-  I, Start: Integer;
+  Path, NewPath: string;
   HasPart: Boolean;
 begin
   Result := True;
@@ -66,28 +134,7 @@ begin
   Result := RegQueryStringValue(HKCU, 'Environment', 'Path', Path);
   if not Result then
     Exit;
-  NewPath := '';
-  HasPart := False;
-  I := 1;
-  while I <= Length(Path) + 1 do
-  begin
-    Start := I;
-    while I <= Length(Path) do
-    begin
-      if Path[I] = ';' then
-        Break;
-      I := I + 1;
-    end;
-    Part := Copy(Path, Start, I - Start);
-    if CompareText(Part, Entry) <> 0 then
-    begin
-      if HasPart then
-        NewPath := NewPath + ';';
-      NewPath := NewPath + Part;
-      HasPart := True;
-    end;
-    I := I + 1;
-  end;
+  NewPath := FilterPath(Path, Entry, HasPart);
   if NewPath <> Path then
   begin
     if not HasPart then
@@ -103,6 +150,11 @@ var
 begin
   OldSession := AddBackslash(LegacyDir) + 'session.dat';
   NewSession := AddBackslash(NewDir) + 'session.dat';
+  if DirExists(OldSession) or DirExists(NewSession) then
+  begin
+    Result := False;
+    Exit;
+  end;
   Result := not FileExists(OldSession) or FileExists(NewSession) or
     FileCopy(OldSession, NewSession, False);
 end;

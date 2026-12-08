@@ -11,6 +11,7 @@ import (
 
 	"librus/internal/browser"
 	"librus/internal/cli"
+	"librus/internal/installation"
 	"librus/internal/librus"
 	"librus/internal/render"
 	"librus/internal/session"
@@ -37,6 +38,8 @@ func main() {
 		NotifyUpdate: func(ctx context.Context, w io.Writer) {
 			update.Notify(ctx, version.Version, w, update.DefaultCachePath())
 		},
+		CheckInstallConflict: installation.HasLegacyPathConflict,
+		ConvertInstallation:  installation.Convert,
 	}
 	os.Exit(cli.Run(ctx, os.Args[1:], deps))
 }

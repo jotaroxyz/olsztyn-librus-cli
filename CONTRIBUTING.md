@@ -44,4 +44,4 @@ to license.
 ## Secrets
 
 Never commit `session.dat`, cookies, tokens, credentials, or other personal
-data. The session file lives in `%LOCALAPPDATA%\librus-cli`.
+data. The session file lives in `%LOCALAPPDATA%\jotaroxyz\librus-cli\session.dat`.

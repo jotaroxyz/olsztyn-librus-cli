@@ -13,10 +13,9 @@ Windows 10/11 i Microsoft Edge. Zainstalowany program nie wymaga Go.
 
 Uruchom `librus-setup.exe`. Instalator:
 
-- instaluje program w `%LOCALAPPDATA%\librus-cli`,
+- instaluje program w `%LOCALAPPDATA%\jotaroxyz\librus-cli`,
 - dodaje ten katalog do PATH użytkownika,
-- nie wymaga uprawnień administratora,
-- opcjonalnie otwiera nowy terminal z `librus --help`.
+- nie wymaga uprawnień administratora.
 
 Po instalacji otwórz **nowy** terminal — dopiero wtedy zadziała `librus`.
 
@@ -36,6 +35,7 @@ Po instalacji otwórz **nowy** terminal — dopiero wtedy zadziała `librus`.
 | `librus logout` | Usuwa zapisaną sesję i zapamiętane dane logowania. |
 | `librus update` | Sprawdza w GitHubie, czy jest nowsza wersja, pobiera ją i uruchamia instalator. |
 | `librus uninstall` | Usuwa program, wpis PATH i wszystkie dane. |
+| `librus --convert` | Przenosi sesję ze starej instalacji i usuwa jej wpisy PATH. |
 
 Przykłady:
 
@@ -54,7 +54,10 @@ librus timetable --d 3/4/2026
 librus timetable --d 2026-03-03-2026-03-07
 librus logout
 librus uninstall
+librus --convert
 ```
+
+**konwersja instalacji.** Jeśli program wykryje jednocześnie starą i nową instalację w PATH, zablokuje działanie. Uruchom `librus --convert`, aby przenieść zapisaną sesję, usunąć starą instalację i jej wpisy PATH. Po zakończeniu otwórz nowy terminal, aby używać nowej ścieżki PATH.
 
 **oceny.** `librus grades` grupuje oceny według przedmiotów w obramowanej tabeli. Oceny są wyświetlane w kwadratowych polach: czerwone oznaczają 1–2, żółte 3, zielone 4–6, a szare wartości neutralne, np. bz i np. Strzałki wybierają ocenę, Enter otwiera okno szczegółów na tabeli, a Esc je zamyka. Q kończy widok i przywraca terminal. Nauczyciel i komentarze są pobierane dopiero po otwarciu szczegółów; nieudane pobieranie można ponowić, otwierając ocenę ponownie. Średnie ważone oblicza `librus grades --average`; brak wyniku lub błąd pobierania średnich nie ukrywa ocen. Przekierowanie wejścia lub wyjścia zachowuje dotychczasową listę bez interakcji i dodatkowego pobierania średnich lub szczegółów.
 
@@ -75,7 +78,7 @@ Deinstalacja przez Ustawienia Windows usuwa program i wpis PATH, ale zostawia `s
 Plik sesji:
 
 ```
-%LOCALAPPDATA%\librus-cli\session.dat
+%LOCALAPPDATA%\jotaroxyz\librus-cli\session.dat
 ```
 
 Sesja jest zaszyfrowana przez Windows DPAPI i powiązana z bieżącym kontem Windows. Zawiera ciasteczka sesji oraz login i hasło wyłącznie po zgodzie na ich zapamiętanie. Dane logowania są szyfrowane w tym samym pliku. Inny użytkownik ani inny komputer nie odszyfruje pliku.

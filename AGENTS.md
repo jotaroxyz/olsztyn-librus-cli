@@ -37,7 +37,7 @@ or `render` word it. The one deliberate exception is `--m`/`--semestr` validatio
 in `librus/month.go` and `semester.go`, whose hint is part of the flag contract.
 
 **The install directory is the data directory.** The installer writes
-`librus.exe` and `unins*.exe` into `%LOCALAPPDATA%\librus-cli`
+`librus.exe` and `unins*.exe` into `%LOCALAPPDATA%\jotaroxyz\librus-cli`
 (`installer/librus.iss`), and the session and update cache live in the same
 folder. The installer also adds that folder to the user PATH and removes the entry
 on uninstall.
@@ -67,11 +67,13 @@ removes only that staging directory.
 Imports flow one way:
 
 - `main` → everything, as wiring only.
-- `cli` → {`librus`, `render`, `session`, `version`}. It must not import
-  `browser` or `update`: `main` supplies both through `Deps`.
+- `internal/cli` → {`librus`, `render`, `session`, `version`}. It must not import
+  `browser`, `update`, or `installation`: `main` supplies them through `Deps`.
+- `installation` → {`appdata`, `x/sys/windows/registry`}.
 - `render` → `librus` → `session` (for the cookie type), which is why both are
   unbuildable off Windows; `browser` → {`librus`, `session`}.
 - `uninstall` → {`browser`, `session`, `update`}.
+- `installation` owns PATH migration and old-installation cleanup.
 - `session` and `update` → `appdata`; `appdata` is a leaf.
 
 Do not introduce a cycle.
@@ -161,7 +163,7 @@ instead of being saved.
   and pass the exact date to `Schedule` in single-day mode, even on weekends.
 - Cancellation returns `cli.ExitInterrupted` (130). Never write the literal.
 - `cli.Run` skips the automatic notice for global help, `update`, `uninstall`,
-  and interrupted commands. other commands still notify on help or usage errors.
+  conversion, and interrupted commands. other commands still notify on help or usage errors.
   `update.Notify` swallows failures; the explicit `update` command reports them
   in `cli` and does not use the cache or session.
 
