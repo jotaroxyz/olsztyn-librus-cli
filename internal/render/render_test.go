@@ -59,9 +59,53 @@ func TestRenderPlain(t *testing.T) {
 }
 
 func TestRenderColor(t *testing.T) {
-	text := renderString(t, testReport(), true)
-	if !strings.Contains(text, "\x1b[") {
-		t.Errorf("color output has no ANSI escapes:\n%s", text)
+	cases := []struct {
+		name                       string
+		present, absent            int
+		percent                    string
+		subjectShade, summaryShade string
+	}{
+		{"54.9%", 549, 451, "54,9%", red, red},
+		{"55%", 550, 450, "55,0%", yellow, red},
+		{"74.9%", 749, 251, "74,9%", yellow, red},
+		{"75%", 750, 250, "75,0%", green, yellow},
+		{"89.9%", 899, 101, "89,9%", green, yellow},
+		{"90%", 900, 100, "90,0%", green, green},
+		{"unscored", 0, 0, "—", "", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			row := librus.Row{Name: "Biologia", Present: tc.present, Absent: tc.absent, Exempt: 1}
+			total := row
+			total.Name = "Ogółem"
+			text := renderString(t, &librus.Report{Rows: []librus.Row{row}, Total: total}, true)
+
+			subjectPercent, summaryPercent := tc.percent, tc.percent
+			if tc.subjectShade != "" {
+				subjectPercent = tc.subjectShade + subjectPercent + reset
+			}
+			if tc.summaryShade != "" {
+				summaryPercent = tc.summaryShade + summaryPercent + reset
+			}
+			for _, check := range []struct {
+				name, prefix, suffix string
+			}{
+				{"header", "Frekwencja ogólna: ", summaryPercent},
+				{"subject", "Biologia", "  " + subjectPercent},
+				{"total", bold + "Ogółem", "  " + summaryPercent + reset},
+			} {
+				var got string
+				for _, line := range strings.Split(text, "\n") {
+					if strings.HasPrefix(line, check.prefix) {
+						got = line
+						break
+					}
+				}
+				if !strings.HasSuffix(got, check.suffix) {
+					t.Errorf("%s line = %q, want suffix %q", check.name, got, check.suffix)
+				}
+			}
+		})
 	}
 }
 

@@ -42,7 +42,7 @@ func Render(w io.Writer, report *librus.Report, title string, color bool) error 
 	if title != "" {
 		fmt.Fprintf(&b, "Frekwencja — %s\n\n", title)
 	}
-	fmt.Fprintf(&b, "Frekwencja ogólna: %s\n", paint(librus.Percent(total), shadeFor(total), color))
+	fmt.Fprintf(&b, "Frekwencja ogólna: %s\n", paint(librus.Percent(total), shadeFor(total, 750, 900), color))
 	fmt.Fprintf(&b, "%s · %s · %s · %s · %s\n",
 		count(total.Present, "obecność", "obecności", "obecności"),
 		count(total.Late, "spóźnienie", "spóźnienia", "spóźnień"),
@@ -66,7 +66,7 @@ func Render(w io.Writer, report *librus.Report, title string, color bool) error 
 
 	body := make([]line, 0, len(report.Rows))
 	for _, row := range report.Rows {
-		l := line{cells: cells(row), shade: shadeFor(row)}
+		l := line{cells: cells(row), shade: shadeFor(row, 550, 750)}
 		body = append(body, l)
 		for i, cell := range l.cells {
 			if n := utf8.RuneCountInString(cell); n > widths[i] {
@@ -74,7 +74,7 @@ func Render(w io.Writer, report *librus.Report, title string, color bool) error 
 			}
 		}
 	}
-	totalLine := line{cells: cells(total), shade: shadeFor(total), bolded: true}
+	totalLine := line{cells: cells(total), shade: shadeFor(total, 750, 900), bolded: true}
 	for i, cell := range totalLine.cells {
 		if n := utf8.RuneCountInString(cell); n > widths[i] {
 			widths[i] = n
@@ -157,15 +157,15 @@ func warningText(w librus.Warning) string {
 }
 
 // shadeFor picks the shade for a percent cell, or "" when unscored.
-func shadeFor(row librus.Row) string {
+func shadeFor(row librus.Row, yellowFrom, greenFrom int) string {
 	tenths, ok := librus.PercentTenths(row)
 	if !ok {
 		return ""
 	}
 	switch {
-	case tenths >= 900:
+	case tenths >= greenFrom:
 		return green
-	case tenths >= 750:
+	case tenths >= yellowFrom:
 		return yellow
 	default:
 		return red
