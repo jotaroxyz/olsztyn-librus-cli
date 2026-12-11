@@ -85,6 +85,7 @@ jobs:
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File ./build.ps1
 
       - name: Create GitHub release
+        id: create-release
         if: steps.version.outputs.release == 'true'
         shell: pwsh
         env:
@@ -98,6 +99,9 @@ jobs:
             $changes = (git log --no-merges --pretty=format:"- %s (%h)") -join "`n"
             $compare = "https://github.com/${{ github.repository }}/commits/${{ steps.version.outputs.tag }}"
           }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "release_notes<<RELEASE_NOTES_EOF"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value $changes
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "RELEASE_NOTES_EOF"
           $notes = "Instalator: librus-setup.exe. Po instalacji uruchom: librus login.`n`n## Zmiany`n$changes`n`n**Pełna historia**: $compare"
           $arguments = @(
             "release", "create", "${{ steps.version.outputs.tag }}",
@@ -116,23 +120,51 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           DISCORD_ROLE_ID: ${{ secrets.DISCORD_ROLE_ID }}
+          RELEASE_NOTES: ${{ steps.create-release.outputs.release_notes }}
+          GITHUB_ACTOR: ${{ github.actor }}
         run: |
           if (-not $env:DISCORD_WEBHOOK_URL) {
             Write-Host "Brak sekretu DISCORD_WEBHOOK_URL; pomijam powiadomienie Discord."
             exit 0
           }
           $tag = "${{ steps.version.outputs.tag }}"
-          $releaseUrl = "https://github.com/${{ github.repository }}/releases/tag/$tag"
+          $repo = "${{ github.repository }}"
+          $releaseUrl = "https://github.com/$repo/releases/tag/$tag"
           $mention = ""
           $parse = @()
           if ($env:DISCORD_ROLE_ID -match '^\d{17,20}$') {
             $mention = "<@&$($env:DISCORD_ROLE_ID)> "
             $parse = @('roles')
           }
+          $releaseNotes = ""
+          if ($env:RELEASE_NOTES) { $releaseNotes = $env:RELEASE_NOTES.Trim() }
+          if ($releaseNotes.Length -gt 4096) { $releaseNotes = $releaseNotes.Substring(0, 4093) + '...' }
+          $actor = $env:GITHUB_ACTOR
+          if (-not $actor) { $actor = $repo.Split('/')[0] }
+          $actorUrl = "https://github.com/$actor"
+          $githubLogoUrl = 'https://avatars.githubusercontent.com/u/9919?v=4'
+          try {
+            $githubUser = Invoke-RestMethod -Uri 'https://api.github.com/users/github' `
+              -Headers @{ Accept = 'application/vnd.github+json'; 'User-Agent' = 'discord-notify' }
+            if ($githubUser.avatar_url) { $githubLogoUrl = $githubUser.avatar_url }
+          } catch {
+            Write-Host "Nie udało się pobrać logo GitHub; używam adresu awaryjnego."
+          }
+          $embed = [ordered]@{
+            title = "[$repo] New release published: $tag"
+            url = $releaseUrl
+            color = 1842204
+            author = @{ name = $actor; url = $actorUrl; icon_url = "$actorUrl.png" }
+            fields = @()
+          }
+          if ($releaseNotes) { $embed.description = $releaseNotes }
           $payload = [ordered]@{
-            content = "${mention}Nowa wersja librus-cli $tag jest dostępna: $releaseUrl"
+            username = "GitHub"
+            avatar_url = $githubLogoUrl
+            embeds = @($embed)
             allowed_mentions = @{ parse = $parse }
           }
+          if ($mention) { $payload.content = $mention }
           $json = $payload | ConvertTo-Json -Depth 5 -Compress
           try {
             Invoke-RestMethod -Method Post -Uri $env:DISCORD_WEBHOOK_URL `
