@@ -7,7 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
+
+	"golang.org/x/sys/windows/registry"
 
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
@@ -22,12 +25,17 @@ const (
 	pollInterval = 1500 * time.Millisecond
 )
 
-// profilePrefix names the throwaway Edge profile directories.
+// profilePrefix names the throwaway browser profile directories.
 const profilePrefix = "librus-login-"
 
+var (
+	errNoBrowser          = errors.New("nie znaleziono przeglądarki do logowania. Zainstaluj Microsoft Edge lub inną przeglądarkę opartą na Chromium (np. Chrome) i spróbuj ponownie.")
+	errUnsupportedBrowser = errors.New("domyślna przeglądarka nie obsługuje automatycznego logowania. Ustaw jako domyślną przeglądarkę opartą na Chromium i spróbuj ponownie.")
+)
+
 // Login opens a visible browser window, waits for the user to log in, and
-// returns the cookies needed for the API. Headless Edge is blocked by the
-// school WAF, so the window must stay visible.
+// returns the cookies needed for the API. Headless browsers are blocked by
+// the school WAF, so the window must stay visible.
 func Login(ctx context.Context) (*session.State, error) {
 	return login(ctx, nil)
 }
@@ -42,7 +50,7 @@ func LoginWithCredentials(ctx context.Context, credentials *session.Credentials)
 }
 
 func login(ctx context.Context, credentials *session.Credentials) (*session.State, error) {
-	edge, err := edgePath()
+	browser, err := browserPath()
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +66,7 @@ func login(ctx context.Context, credentials *session.Credentials) (*session.Stat
 	}
 
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(edge),
+		chromedp.ExecPath(browser),
 		chromedp.Flag("headless", false),
 		chromedp.Flag("no-first-run", true),
 		chromedp.Flag("no-default-browser-check", true),
@@ -226,7 +234,11 @@ func readCookies(ctx context.Context) ([]session.Cookie, error) {
 	return cookies, nil
 }
 
-func edgePath() (string, error) {
+func browserPath() (string, error) {
+	return browserPathWithDefault(defaultBrowserPath())
+}
+
+func browserPathWithDefault(defaultPath string) (string, error) {
 	if path := os.Getenv("LIBRUS_EDGE_PATH"); path != "" && isFile(path) {
 		return path, nil
 	}
@@ -246,7 +258,78 @@ func edgePath() (string, error) {
 	if path, err := exec.LookPath("msedge.exe"); err == nil {
 		return path, nil
 	}
-	return "", errors.New("nie znaleziono Microsoft Edge. Zainstaluj Edge i spróbuj ponownie.")
+	if defaultPath != "" {
+		if !isCDPBrowser(defaultPath) {
+			return "", errUnsupportedBrowser
+		}
+		return defaultPath, nil
+	}
+	return "", errNoBrowser
+}
+
+// edgePath is retained for package-local callers and tests; it now returns
+// Edge or the Windows default browser when Edge is unavailable.
+func edgePath() (string, error) {
+	return browserPath()
+}
+
+func defaultBrowserPath() string {
+	key, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice`, registry.QUERY_VALUE)
+	if err != nil {
+		return ""
+	}
+	defer key.Close()
+	progID, _, err := key.GetStringValue("ProgId")
+	if err != nil || progID == "" {
+		return ""
+	}
+	commandKey, err := registry.OpenKey(registry.CLASSES_ROOT, progID+`\shell\open\command`, registry.QUERY_VALUE)
+	if err != nil {
+		return ""
+	}
+	defer commandKey.Close()
+	command, _, err := commandKey.GetStringValue("")
+	if err != nil {
+		return ""
+	}
+	if expanded, expandErr := registry.ExpandString(command); expandErr == nil {
+		command = expanded
+	}
+	return browserPathFromCommand(command)
+}
+
+func browserPathFromCommand(command string) string {
+	path := parseOpenCommand(command)
+	if isFile(path) {
+		return path
+	}
+	return ""
+}
+
+func parseOpenCommand(command string) string {
+	command = strings.TrimSpace(command)
+	if command == "" {
+		return ""
+	}
+	if command[0] == '"' {
+		if end := strings.Index(command[1:], `"`); end >= 0 {
+			return command[1 : end+1]
+		}
+		return ""
+	}
+	if idx := strings.Index(strings.ToLower(command), ".exe"); idx >= 0 {
+		return command[:idx+len(".exe")]
+	}
+	return ""
+}
+
+func isCDPBrowser(path string) bool {
+	switch strings.ToLower(filepath.Base(path)) {
+	case "arc.exe", "brave.exe", "browser.exe", "chrome.exe", "chromium.exe", "msedge.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe", "whale.exe":
+		return true
+	default:
+		return false
+	}
 }
 
 func isFile(path string) bool {

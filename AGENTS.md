@@ -6,7 +6,7 @@ the contribution rules. Read both before changing behaviour.
 
 ## What this is
 
-A Windows-only Go CLI for the Olsztyn Librus instance. `login` opens Edge, the
+A Windows-only Go CLI for the Olsztyn Librus instance. `login` opens Edge or the system default Chromium browser when Edge is absent, the
 user signs in by hand, and the resulting cookies are captured and sealed. the
 user may also consent to remembering captured credentials for one automatic
 browser login after session expiry. other commands replay that session against
@@ -58,7 +58,7 @@ removes only that staging directory.
 | `internal/appdata` | where the data directory is (`Dir`, `File`, file modes) | read, write, delete |
 | `internal/session` | `session.dat`, the DPAPI seal, legacy migration | phrase a failure for the user |
 | `internal/update` | `update.json`, the cached notice, the fresh release check, explicit installer download and handoff | install from automatic notices |
-| `internal/browser` | Edge discovery, the throwaway profile, cookie and local-form credential capture, browser sign-in | seal or store the session |
+| `internal/browser` | browser discovery, the throwaway profile, cookie and local-form credential capture, browser sign-in | seal or store the session |
 | `internal/librus` | API client, name resolution, aggregation, month/semester parsing, the percent and label strings | compose the report |
 | `internal/render` | every character of the report, including its warnings and title | fetch, compute statistics |
 | `internal/cli` | command parsing, `Deps`, error→sentence mapping, exit codes | know about chromedp |
@@ -196,9 +196,9 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1   # test, vet, exe, install
 ```
 
 - Requires Windows, Go 1.27+ and Inno Setup 6 (the script finds `ISCC.exe`).
-- `LIBRUS_EDGE_PATH` overrides Edge discovery.
+- `LIBRUS_EDGE_PATH` overrides browser discovery when it points to an existing executable. If Edge is not found, the HTTPS system default browser is used.
 - The login flow is manual by nature: `LIBRUS_MANUAL_LOGIN=1 go test ./internal/browser -run TestLoginVisible -v`
-  opens a real Edge window for a few seconds and expects no session.
+  opens the selected browser window for a few seconds and expects no session.
 - Tests must not touch the user's real data. Redirect `LOCALAPPDATA`, `TMP` and
   `TEMP` with `t.Setenv(..., t.TempDir())` before anything reads or deletes
   there, and set them rather than unsetting them: `appdata` falls back to the
@@ -207,7 +207,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1   # test, vet, exe, install
   `uninstall` stages a temporary `.cmd` there too.
 - No test in the default run talks to Librus or GitHub; `httptest` stands in for
   both. The one exception is the opt-in `LIBRUS_MANUAL_LOGIN` test, which drives a
-  real Edge against the live site.
+  real browser against the live site.
 
 ## CI
 

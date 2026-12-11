@@ -13,7 +13,7 @@ Thanks for helping improve librus-cli.
 - Windows 10/11
 - Go 1.27+
 - Inno Setup 6 (only for building the installer)
-- Microsoft Edge (for the login flow)
+- Microsoft Edge or another Chromium-based browser set as the default (for the login flow)
 
 ## Development
 

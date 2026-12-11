@@ -204,7 +204,7 @@ func schoolClient(ctx context.Context, deps Deps, errOut io.Writer) (*librus.Cli
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			fmt.Fprintln(errOut, "Sesja wygasła. Loguję ponownie w oknie Edge…")
+			fmt.Fprintln(errOut, "Sesja wygasła. Loguję ponownie w oknie przeglądarki…")
 			copy := saved
 			fresh, err := deps.LoginWithCredentials(ctx, &copy)
 			if ctx.Err() != nil {

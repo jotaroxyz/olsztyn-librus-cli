@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -32,6 +33,61 @@ func TestEdgePathIgnoresMissingOverride(t *testing.T) {
 	}
 	if !isFile(got) {
 		t.Fatalf("edgePath() returned non-file %q", got)
+	}
+}
+
+func TestBrowserPathUsesDefaultWhenEdgeIsMissing(t *testing.T) {
+	t.Setenv("LIBRUS_EDGE_PATH", filepath.Join(t.TempDir(), "missing.exe"))
+	t.Setenv("PATH", t.TempDir())
+	for _, key := range []string{"ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"} {
+		t.Setenv(key, t.TempDir())
+	}
+	defaultPath := filepath.Join(t.TempDir(), "chrome.exe")
+	if err := os.WriteFile(defaultPath, []byte("stub"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := browserPathWithDefault(defaultPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != defaultPath {
+		t.Fatalf("browserPathWithDefault() = %q, want %q", got, defaultPath)
+	}
+}
+
+func TestBrowserPathRejectsUnsupportedDefault(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	for _, key := range []string{"ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"} {
+		t.Setenv(key, t.TempDir())
+	}
+	path := filepath.Join(t.TempDir(), "firefox.exe")
+	if err := os.WriteFile(path, []byte("stub"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := browserPathWithDefault(path); !errors.Is(err, errUnsupportedBrowser) {
+		t.Fatalf("browserPathWithDefault() error = %v, want %v", err, errUnsupportedBrowser)
+	}
+}
+
+func TestParseOpenCommand(t *testing.T) {
+	for _, test := range []struct {
+		command string
+		want    string
+	}{
+		{`"C:\Program Files\Google\Chrome\Application\chrome.exe" --single-argument %1`, `C:\Program Files\Google\Chrome\Application\chrome.exe`},
+		{`C:\Browser\browser.exe -- %1`, `C:\Browser\browser.exe`},
+	} {
+		if got := parseOpenCommand(test.command); got != test.want {
+			t.Errorf("parseOpenCommand(%q) = %q, want %q", test.command, got, test.want)
+		}
+	}
+}
+
+func TestParseOpenCommandRejectsEmptyOrMalformed(t *testing.T) {
+	for _, command := range []string{"", `"C:\Browser\browser.exe`, "--open %1"} {
+		if got := parseOpenCommand(command); got != "" {
+			t.Errorf("parseOpenCommand(%q) = %q, want empty", command, got)
+		}
 	}
 }
 

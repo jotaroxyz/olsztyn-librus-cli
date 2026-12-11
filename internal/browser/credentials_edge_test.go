@@ -21,10 +21,10 @@ import (
 
 const loginFixture = `<form method="post"><input name="Username" required><input name="Password" type="password" required><button type="submit">login</button></form>`
 
-func TestCredentialsInEdge(t *testing.T) {
-	edge, err := edgePath()
+func TestCredentialsInBrowser(t *testing.T) {
+	path, err := edgePath()
 	if err != nil {
-		t.Skip("Edge is not installed")
+		t.Skip("no supported browser is installed")
 	}
 	for _, key := range []string{"LOCALAPPDATA", "TMP", "TEMP"} {
 		t.Setenv(key, t.TempDir())
@@ -33,7 +33,7 @@ func TestCredentialsInEdge(t *testing.T) {
 	if err := prepareProfile(profile); err != nil {
 		t.Fatal(err)
 	}
-	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(edge),
+	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(path),
 		chromedp.UserDataDir(profile), chromedp.Flag("headless", true), chromedp.Flag("password-store", false))
 	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), opts...)
 	defer cancelAlloc()
