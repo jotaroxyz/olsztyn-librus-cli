@@ -2,6 +2,8 @@ name: Release
 
 # RELEASE_TOKEN must be a PAT owned by jotaroxyz with Contents: Read and write.
 # Using github.token would author releases as github-actions[bot].
+# Optional Discord ping: secrets DISCORD_WEBHOOK_URL and DISCORD_ROLE_ID.
+# The role must allow anyone to @mention it, otherwise Discord drops the ping.
 
 on:
   push:
@@ -107,3 +109,36 @@ jobs:
             $arguments += @("--target", "${{ github.sha }}")
           }
           gh @arguments
+
+      - name: Notify Discord
+        if: steps.version.outputs.release == 'true'
+        shell: pwsh
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_ROLE_ID: ${{ secrets.DISCORD_ROLE_ID }}
+        run: |
+          if (-not $env:DISCORD_WEBHOOK_URL) {
+            Write-Host "Brak sekretu DISCORD_WEBHOOK_URL; pomijam powiadomienie Discord."
+            exit 0
+          }
+          $tag = "${{ steps.version.outputs.tag }}"
+          $releaseUrl = "https://github.com/${{ github.repository }}/releases/tag/$tag"
+          $mention = ""
+          $parse = @()
+          if ($env:DISCORD_ROLE_ID -match '^\d{17,20}$') {
+            $mention = "<@&$($env:DISCORD_ROLE_ID)> "
+            $parse = @('roles')
+          }
+          $payload = [ordered]@{
+            content = "${mention}Nowa wersja librus-cli $tag jest dostępna: $releaseUrl"
+            allowed_mentions = @{ parse = $parse }
+          }
+          $json = $payload | ConvertTo-Json -Depth 5 -Compress
+          try {
+            Invoke-RestMethod -Method Post -Uri $env:DISCORD_WEBHOOK_URL `
+              -Body ([System.Text.Encoding]::UTF8.GetBytes($json)) `
+              -ContentType 'application/json' | Out-Null
+            Write-Host "Powiadomienie Discord wysłane."
+          } catch {
+            Write-Warning "Nie udało się wysłać powiadomienia Discord: $($_.Exception.Message)"
+          }
