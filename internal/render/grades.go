@@ -16,11 +16,7 @@ func Grades(w io.Writer, rows []librus.GradeRow) error {
 		b.WriteString("Brak ocen.\n")
 	}
 	for _, row := range rows {
-		date := schoolText(row.Date)
-		if date == "" {
-			date = "—"
-		}
-		fmt.Fprintf(&b, "%s · %s · %s\n", date, gradeSubject(row.Name, row.SubjectID), schoolText(row.Value))
+		fmt.Fprintf(&b, "%s · %s · %s\n", orDash(row.Date), gradeSubject(row.Name, row.SubjectID), schoolText(row.Value))
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
@@ -33,13 +29,25 @@ func Averages(w io.Writer, rows []librus.SubjectAverage) error {
 		b.WriteString("Brak ocen do obliczenia średnich.\n")
 	} else {
 		for _, row := range rows {
-			value := strconv.FormatFloat(row.Average, 'f', 2, 64)
-			fmt.Fprintf(&b, "%s: %s\n", gradeSubject(row.Name, row.SubjectID), strings.Replace(value, ".", ",", 1))
+			fmt.Fprintf(&b, "%s: %s\n", gradeSubject(row.Name, row.SubjectID), decimal(row.Average))
 		}
 		b.WriteString("\nWyniki obliczone z ocen zwróconych przez API; nie są oficjalnymi średnimi szkoły.\n")
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// decimal formats an average with two places and a Polish decimal comma.
+func decimal(value float64) string {
+	return strings.Replace(strconv.FormatFloat(value, 'f', 2, 64), ".", ",", 1)
+}
+
+// orDash is the sanitized text, or an em dash when there is none.
+func orDash(s string) string {
+	if s = schoolText(s); s == "" {
+		return "—"
+	}
+	return s
 }
 
 func gradeSubject(name string, id librus.FlexID) string {

@@ -20,16 +20,12 @@ func (s timetableSpan) encode() []uint16 {
 	var b strings.Builder
 	if !s.noColor {
 		bg, fg := s.color.bg, s.color.fg
-		fmt.Fprintf(&b, "\x1b[48;2;%d;%d;%dm\x1b[38;2;%d;%d;%dm",
-			bg>>16, bg>>8&255, bg&255, fg>>16, fg>>8&255, fg&255)
+		fmt.Fprintf(&b, "\x1b[48;2;%d;%d;%dm\x1b[38;2;%d;%d;%dm", bg>>16, bg>>8&255, bg&255, fg>>16, fg>>8&255, fg&255)
 	}
 	if s.strikeEnd > s.strikeStart {
 		chars := utf16.Encode([]rune(s.text))
-		b.WriteString(string(utf16.Decode(chars[:s.strikeStart])))
-		b.WriteString("\x1b[9m")
-		b.WriteString(string(utf16.Decode(chars[s.strikeStart:s.strikeEnd])))
-		b.WriteString("\x1b[29m")
-		b.WriteString(string(utf16.Decode(chars[s.strikeEnd:])))
+		fmt.Fprintf(&b, "%s\x1b[9m%s\x1b[29m%s", string(utf16.Decode(chars[:s.strikeStart])),
+			string(utf16.Decode(chars[s.strikeStart:s.strikeEnd])), string(utf16.Decode(chars[s.strikeEnd:])))
 	} else {
 		b.WriteString(s.text)
 	}
@@ -64,10 +60,11 @@ func timetableInterval(days []librus.PlanDay) string {
 		return ""
 	}
 	first, last := days[0].Date, days[len(days)-1].Date
-	if first.Year() == last.Year() && first.YearDay() == last.YearDay() {
+	sameYear := first.Year() == last.Year()
+	switch {
+	case sameYear && first.YearDay() == last.YearDay():
 		return first.Format(dateLayoutFull)
-	}
-	if first.Year() == last.Year() {
+	case sameYear:
 		return first.Format(dateLayoutShort) + "–" + last.Format(dateLayoutFull)
 	}
 	return first.Format(dateLayoutFull) + "–" + last.Format(dateLayoutFull)
@@ -79,17 +76,12 @@ func (v *timetableView) details(width int) []string {
 	}
 	block := v.blocks[v.cards[v.selected]]
 	texts := []string{"Dzień: " + planWeekdays[block.date.Weekday()], "Data: " + block.date.Format(dateLayoutFull)}
-	if block.event != nil {
-		event := *block.event
-		texts = append(texts, "Typ: "+timetableEventCategory(event))
-		if date := schoolText(event.Date); date != "" {
-			texts = append(texts, "Termin: "+date)
-		}
-		if when := timetableHour(event.TimeFrom); when != "" {
-			texts = append(texts, "Godzina: "+when)
-		}
-		if block.subject != "" {
-			texts = append(texts, "Przedmiot: "+block.subject)
+	if event := block.event; event != nil {
+		texts = append(texts, "Typ: "+timetableEventCategory(*event))
+		for _, fact := range [][2]string{{"Termin: ", event.Date}, {"Godzina: ", timetableHour(event.TimeFrom)}, {"Przedmiot: ", block.subject}} {
+			if value := schoolText(fact[1]); value != "" {
+				texts = append(texts, fact[0]+value)
+			}
 		}
 		texts = append(texts, "", "Opis:")
 		content := strings.ReplaceAll(strings.ReplaceAll(event.Content, "\r\n", "\n"), "\r", "\n")
@@ -114,22 +106,17 @@ func (v *timetableView) details(width int) []string {
 		for i, lesson := range lessons {
 			texts = append(texts, "")
 			if len(lessons) == 2 {
-				label := "Lekcja pierwotna:"
-				if i == 1 {
-					label = "Zastępstwo:"
-				}
-				texts = append(texts, label)
+				texts = append(texts, []string{"Lekcja pierwotna:", "Zastępstwo:"}[i])
 			}
 			status := "planowa"
-			if lesson.IsCanceled {
+			switch {
+			case lesson.IsCanceled:
 				status = "odwołana"
-			}
-			if lesson.IsSubstitutionClass {
-				if lesson.IsCanceled {
+				if lesson.IsSubstitutionClass {
 					status += ", zastępstwo"
-				} else {
-					status = "zastępstwo"
 				}
+			case lesson.IsSubstitutionClass:
+				status = "zastępstwo"
 			}
 			texts = append(texts, "Przedmiot: "+timetableSubjectText(lesson.Subject),
 				"Nr lekcji: "+value(string(lesson.LessonNo)),
@@ -146,11 +133,6 @@ func (v *timetableView) details(width int) []string {
 	return lines
 }
 
-func timetableLines(lesson librus.PlanLesson, width int) []timetableLine {
-	return timetableLinesForSubject(timetableDisplayLesson{lesson: lesson}, width,
-		timetableSubjectLabels([]string{lesson.Subject}), false)
-}
-
 func timetableLinesForSubject(display timetableDisplayLesson, width int, labels map[string]string, compact bool) []timetableLine {
 	label := func(subject string) string {
 		text := labels[timetableSubjectText(subject)]
@@ -160,32 +142,33 @@ func timetableLinesForSubject(display timetableDisplayLesson, width int, labels 
 		return text
 	}
 	lesson := display.lesson
-	title := label(lesson.Subject)
-	strike := 0
-	if lesson.IsCanceled {
-		strike = len(utf16.Encode([]rune(title)))
+	title, struck := label(lesson.Subject), ""
+	switch {
+	case lesson.IsCanceled:
+		struck = title
 		if !compact {
 			title += " (odwołana)"
 		}
-	} else if display.original != nil {
-		original := label(display.original.Subject)
-		strike = len(utf16.Encode([]rune(original)))
-		title = original + " " + title
+	case display.original != nil:
+		struck = label(display.original.Subject)
+		title = struck + " " + title
 	}
-	lines := timetableWrap(title, width, strike)
+	lines := timetableWrap(title, width, len(utf16.Encode([]rune(struck))))
 	from, to := schoolText(lesson.HourFrom), schoolText(lesson.HourTo)
-	var duration string
-	switch {
-	case compact:
+	duration := ""
+	if compact {
 		if from != "" {
 			duration = timetableHour(from) + " -"
 		}
-	case from != "" && to != "":
-		duration = from + " - " + to
-	case from != "":
-		duration = "od " + from
-	case to != "":
-		duration = "do " + to
+	} else {
+		switch {
+		case from != "" && to != "":
+			duration = from + " - " + to
+		case from != "":
+			duration = "od " + from
+		case to != "":
+			duration = "do " + to
+		}
 	}
 	if duration != "" {
 		lines = append(lines, timetableWrap(duration, width, 0)...)
@@ -305,18 +288,17 @@ func (v *timetableView) draw(width, height int) consoleFrame {
 	frame := consoleFrame{width: width, height: height, cells: make([]consoleChar, width*height)}
 	frame.fill(0, 0, width, height, consoleChar{char: ' ', attributes: 0x07})
 	heading, noColor := headingAttr()
-	title := "Plan lekcji"
-	interval := timetableInterval(v.days)
+	title, interval := "Plan lekcji", timetableInterval(v.days)
 	if interval != "" && width >= 64 {
 		title += " · " + interval
 	}
 	frame.text(1, 0, title, heading, width-14)
 	frame.text(max(0, width-12), 0, "[Q] Wyjdź", heading, 11)
-	if width < 80 {
-		frame.text(1, 1, interval+" E +7/W −7 dni", heading, width-2)
-	} else {
-		frame.text(1, 1, "E: następny tydzień · W: poprzedni tydzień", heading, width-2)
+	hint := interval + " E +7/W −7 dni"
+	if width >= 80 {
+		hint = "E: następny tydzień · W: poprzedni tydzień"
 	}
+	frame.text(1, 1, hint, heading, width-2)
 	if width < v.minWidth() || height < 14 {
 		frame.text(1, 2, fmt.Sprintf("Powiększ terminal: %d × 14.", v.minWidth()), heading, width-2)
 		return frame
@@ -333,26 +315,24 @@ func (v *timetableView) draw(width, height int) consoleFrame {
 	v.offset = max(0, min(v.offset, v.total-visible))
 	days := v.page()
 	for i, day := range days {
-		left := 1 + i*(width-3)/len(days)
-		right := 1 + (i+1)*(width-3)/len(days)
+		left, right := 1+i*(width-3)/len(days), 1+(i+1)*(width-3)/len(days)
 		inner := right - left - 1
 		for y := 2; y <= bottom; y++ {
 			frame.text(left, y, "│", 0x0f, 1)
 			frame.text(right, y, "│", 0x0f, 1)
 		}
-		topLeft, middleLeft, bottomLeft := "┬", "┼", "┴"
+		lefts, rights := [3]string{"┬", "┼", "┴"}, [3]string{"┬", "┼", "┴"}
 		if i == 0 {
-			topLeft, middleLeft, bottomLeft = "┌", "├", "└"
+			lefts = [3]string{"┌", "├", "└"}
 		}
-		topRight, middleRight, bottomRight := "┬", "┼", "┴"
 		if i == len(days)-1 {
-			topRight, middleRight, bottomRight = "┐", "┤", "┘"
+			rights = [3]string{"┐", "┤", "┘"}
 		}
-		frame.text(left, 2, topLeft+strings.Repeat("─", inner)+topRight, 0x0f, right-left+1)
+		for r, y := range [3]int{2, 5, bottom} {
+			frame.text(left, y, lefts[r]+strings.Repeat("─", inner)+rights[r], 0x0f, right-left+1)
+		}
 		frame.text(left+1, 3, planWeekdays[day.Date.Weekday()], heading, inner)
 		frame.text(left+1, 4, day.Date.Format(dateLayoutFull), 0x07, inner)
-		frame.text(left, 5, middleLeft+strings.Repeat("─", inner)+middleRight, 0x0f, right-left+1)
-		frame.text(left, bottom, bottomLeft+strings.Repeat("─", inner)+bottomRight, 0x0f, right-left+1)
 	}
 	for _, block := range v.blocks {
 		for row := 0; row < len(block.lines)+2; row++ {
@@ -360,8 +340,7 @@ func (v *timetableView) draw(width, height int) consoleFrame {
 			if y < contentTop || y >= bottom {
 				continue
 			}
-			text := strings.Repeat(" ", block.width)
-			strike := 0
+			text, strike := strings.Repeat(" ", block.width), 0
 			if row > 0 && row <= len(block.lines) {
 				line := block.lines[row-1]
 				text = " " + line.text + strings.Repeat(" ", block.width-1-len(utf16.Encode([]rune(line.text))))
@@ -384,8 +363,7 @@ func (v *timetableView) draw(width, height int) consoleFrame {
 	if len(v.cards) > 0 {
 		block := v.blocks[v.cards[v.selected]]
 		start := max(contentTop, contentTop+block.y-v.offset)
-		end := min(bottom, contentTop+block.y+len(block.lines)+2-v.offset)
-		if start < end {
+		if end := min(bottom, contentTop+block.y+len(block.lines)+2-v.offset); start < end {
 			y := (start + end - 1) / 2
 			frame.text(block.x-1, y, "▶", heading, 1)
 			frame.text(block.x+block.width, y, "◀", heading, 1)
@@ -394,13 +372,14 @@ func (v *timetableView) draw(width, height int) consoleFrame {
 	if len(days) == 0 {
 		frame.text(1, contentTop, "Brak lekcji.", 0x07, width-2)
 	}
-	if v.loading {
-		frame.text(1, height-3, "Wczytywanie planu…", heading, width-2)
-	} else if v.loadError != "" {
-		frame.text(1, height-3, v.loadError, heading, width-2)
-	} else {
-		frame.text(1, height-3, timetableEventWarning(v.days), heading, width-2)
+	status := timetableEventWarning(v.days)
+	if v.loadError != "" {
+		status = v.loadError
 	}
+	if v.loading {
+		status = "Wczytywanie planu…"
+	}
+	frame.text(1, height-3, status, heading, width-2)
 	controls := "↑ ↓ ← →: wybierz   Enter: szczegóły   PgUp/PgDn Home/End: przewiń"
 	if width < 80 {
 		controls = "↑↓←→: wybierz Enter: szczegóły"

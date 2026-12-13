@@ -43,9 +43,23 @@ var testSubjects = []Subject{{Id: "7", Name: "Biologia"}, {Id: "8", Name: "Matem
 
 func timetableJSON(t *testing.T, raw string) Timetable {
 	t.Helper()
-	var tt Timetable
-	if err := json.Unmarshal([]byte(raw), &tt); err != nil {
+	var days map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &days); err != nil {
 		t.Fatalf("timetable: %v", err)
+	}
+	var tt Timetable
+	for _, day := range days {
+		slots, err := decodeTimetableSlots[Entry](day, nil)
+		if err != nil {
+			t.Fatalf("timetable: %v", err)
+		}
+		for _, slot := range slots {
+			for _, entry := range slot {
+				if entry != nil {
+					tt = append(tt, *entry)
+				}
+			}
+		}
 	}
 	return tt
 }

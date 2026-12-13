@@ -184,7 +184,7 @@ func TestAttendanceTimetableIgnoresScheduleMetadata(t *testing.T) {
 	defer closeServer()
 
 	timetable, err := c.Timetables(context.Background(), "2026-11-02")
-	if entries := timetable["Monday"]; err != nil || len(entries) != 1 || entries[0].Subject.Name != "Historia" {
+	if err != nil || len(timetable) != 1 || timetable[0].Subject.Name != "Historia" {
 		t.Errorf("timetable = %+v, err = %v; want Historia in the attendance fallback", timetable, err)
 	}
 }

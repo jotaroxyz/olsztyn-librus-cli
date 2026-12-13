@@ -37,7 +37,8 @@ func TestGradesNewestFirst(t *testing.T) {
 		]}`,
 		"Subjects": `{"Subjects":[{"Id":1,"Name":"Matematyka"}]}`,
 	})
-	rows, err := c.Grades(context.Background())
+	book, err := c.GradesBook(context.Background())
+	rows := book.Rows
 	want := []GradeRow{
 		{Date: "2026-11-02", SubjectID: "98", Value: "bz"},
 		{Date: "2026-11-02", SubjectID: "1", Name: "Matematyka", Value: "np"},
@@ -218,8 +219,8 @@ func TestGradesMissingOrEmpty(t *testing.T) {
 			c := gradeClient(t, map[string]string{"Grades": body})
 			ctx := context.Background()
 			wantErr := body != `{"Grades":[]}`
-			if rows, err := c.Grades(ctx); len(rows) != 0 || (err != nil) != wantErr {
-				t.Errorf("Grades = %+v, %v; want no rows, error = %t", rows, err, wantErr)
+			if book, err := c.GradesBook(ctx); len(book.Rows) != 0 || (err != nil) != wantErr {
+				t.Errorf("GradesBook = %+v, %v; want no rows, error = %t", book.Rows, err, wantErr)
 			}
 			if rows, err := c.Averages(ctx); len(rows) != 0 || (err != nil) != wantErr {
 				t.Errorf("Averages = %+v, %v; want no rows, error = %t", rows, err, wantErr)

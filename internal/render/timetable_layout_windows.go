@@ -30,6 +30,14 @@ func (v *timetableView) page() []librus.PlanDay {
 	return weekdays
 }
 
+// addBlock appends a selectable block and its card index.
+func (v *timetableView) addBlock(blocks ...timetableBlock) {
+	for _, block := range blocks {
+		v.cards = append(v.cards, len(v.blocks))
+		v.blocks = append(v.blocks, block)
+	}
+}
+
 func (v *timetableView) layout(width int) {
 	v.blocks, v.cards, v.total = nil, nil, 0
 	if width < v.minWidth() {
@@ -38,8 +46,7 @@ func (v *timetableView) layout(width int) {
 	days := v.page()
 	labels := timetableSubjectLabels(timetableSubjects(days))
 	for i, day := range days {
-		left := 1 + i*(width-3)/len(days)
-		right := 1 + (i+1)*(width-3)/len(days)
+		left, right := 1+i*(width-3)/len(days), 1+(i+1)*(width-3)/len(days)
 		blockWidth, y := right-left-3, 0
 		for slotIndex, slot := range day.Slots {
 			for _, display := range timetableDisplayLessons(slot) {
@@ -48,10 +55,8 @@ func (v *timetableView) layout(width int) {
 				}
 				lesson := display.lesson
 				group := len(v.blocks)
-				block := timetableBlock{
-					x: left + 2, y: y, width: blockWidth, subject: timetableSubjectText(lesson.Subject), canceled: lesson.IsCanceled,
-					day: i, slot: slotIndex, date: day.Date, display: display, group: group,
-				}
+				block := timetableBlock{x: left + 2, y: y, width: blockWidth, subject: timetableSubjectText(lesson.Subject),
+					canceled: lesson.IsCanceled, day: i, slot: slotIndex, date: day.Date, display: display, group: group}
 				owners := []timetableDisplayLesson{display}
 				if display.original != nil {
 					owners = append([]timetableDisplayLesson{{lesson: *display.original, source: display.originalSource}}, owners...)
@@ -59,37 +64,26 @@ func (v *timetableView) layout(width int) {
 				var events []timetableBlock
 				for _, owner := range owners {
 					for eventIndex := range owner.lesson.Events {
-						event := &owner.lesson.Events[eventIndex]
-						events = append(events, timetableBlock{
-							subject: schoolText(owner.lesson.Subject), event: event, display: owner,
-							day: i, slot: slotIndex, date: day.Date, group: group, lane: 1,
-						})
+						events = append(events, timetableBlock{subject: schoolText(owner.lesson.Subject), display: owner,
+							event: &owner.lesson.Events[eventIndex], day: i, slot: slotIndex, date: day.Date, group: group, lane: 1})
 					}
 				}
 				if len(events) > 0 {
 					block.width = (blockWidth - 2) / 2
 				}
 				block.lines = timetableLinesForSubject(display, block.width-2, labels, len(events) > 0)
-				end := y + len(block.lines) + 2
-				eventY := y
+				end, eventY := y+len(block.lines)+2, y
 				for index := range events {
 					event := &events[index]
 					event.x, event.y = block.x+block.width+2, eventY
 					event.width = blockWidth - block.width - 2
 					event.lines = timetableWrap(timetableEventCategory(*event.event), event.width-2, 0)
 					eventY += len(event.lines) + 2
-					end = max(end, eventY)
-					eventY++
+					end, eventY = max(end, eventY), eventY+1
 				}
-				for len(block.lines)+2 < end-y {
-					block.lines = append(block.lines, timetableLine{})
-				}
-				v.cards = append(v.cards, len(v.blocks))
-				v.blocks = append(v.blocks, block)
-				for _, event := range events {
-					v.cards = append(v.cards, len(v.blocks))
-					v.blocks = append(v.blocks, event)
-				}
+				block.lines = append(block.lines, make([]timetableLine, max(0, end-y-len(block.lines)-2))...)
+				v.addBlock(block)
+				v.addBlock(events...)
 				y = end
 			}
 		}
@@ -99,12 +93,8 @@ func (v *timetableView) layout(width int) {
 			}
 			event := &day.UnmatchedEvents[eventIndex]
 			lines := timetableWrap(timetableEventCategory(*event), blockWidth-2, 0)
-			v.cards = append(v.cards, len(v.blocks))
-			v.blocks = append(v.blocks, timetableBlock{
-				x: left + 2, y: y, width: blockWidth, lines: lines,
-				subject: timetableEventSubject(*event, v.days), event: event,
-				day: i, date: day.Date, group: len(v.blocks),
-			})
+			v.addBlock(timetableBlock{x: left + 2, y: y, width: blockWidth, lines: lines, day: i, date: day.Date,
+				subject: timetableEventSubject(*event, v.days), event: event, group: len(v.blocks)})
 			y += len(lines) + 2
 		}
 		if y == 0 {
@@ -122,13 +112,26 @@ func (v *timetableView) reveal(visible int) {
 		return
 	}
 	block := v.blocks[v.cards[v.selected]]
-	end := block.y + len(block.lines) + 2
-	if end-block.y > visible || block.y < v.offset {
+	if height := len(block.lines) + 2; height > visible || block.y < v.offset {
 		v.offset = block.y
-	} else if end > v.offset+visible {
-		v.offset = end - visible
+	} else if block.y+height > v.offset+visible {
+		v.offset = block.y + height - visible
 	}
 	v.offset = max(0, min(v.offset, v.total-visible))
+}
+
+// nearest returns the card with the smallest rank triple, keeping the earlier
+// card on ties.
+func (v *timetableView) nearest(rank func(timetableBlock) (first, second, distance int, ok bool)) int {
+	best, bestFirst, bestSecond, bestDistance := -1, 0, 0, 0
+	for i, index := range v.cards {
+		first, second, distance, ok := rank(v.blocks[index])
+		if ok && (best < 0 || first < bestFirst || first == bestFirst &&
+			(second < bestSecond || second == bestSecond && distance < bestDistance)) {
+			best, bestFirst, bestSecond, bestDistance = i, first, second, distance
+		}
+	}
+	return best
 }
 
 func (v *timetableView) move(key uint16) {
@@ -137,69 +140,35 @@ func (v *timetableView) move(key uint16) {
 	}
 	current := v.blocks[v.cards[v.selected]]
 	if key == windows.VK_UP || key == windows.VK_DOWN {
-		best, bestGroup, bestLane, bestDistance := -1, 0, 0, 0
-		for i, index := range v.cards {
-			block := v.blocks[index]
-			if block.day != current.day || i == v.selected {
-				continue
-			}
-			group := block.group - current.group
-			distance := block.y - current.y
-			if group == 0 && (block.lane != current.lane || distance == 0) {
-				continue
-			}
-			if key == windows.VK_UP && (group > 0 || group == 0 && distance >= 0) ||
-				key == windows.VK_DOWN && (group < 0 || group == 0 && distance <= 0) {
-				continue
-			}
-			lane := 0
-			if block.lane != current.lane {
-				lane = 1
-			}
-			group, distance = max(group, -group), max(distance, -distance)
-			if best < 0 || group < bestGroup || group == bestGroup &&
-				(lane < bestLane || lane == bestLane && distance < bestDistance) {
-				best, bestGroup, bestLane, bestDistance = i, group, lane, distance
-			}
-		}
-		if best >= 0 {
+		if best := v.nearest(func(block timetableBlock) (int, int, int, bool) {
+			group, distance := block.group-current.group, block.y-current.y
+			// lanes hold the lesson (0) and its event (1) card; only the flag matters.
+			lane := min(1, max(block.lane-current.lane, current.lane-block.lane))
+			direction := key == windows.VK_UP && (group < 0 || group == 0 && distance < 0) ||
+				key == windows.VK_DOWN && (group > 0 || group == 0 && distance > 0)
+			ok := block.day == current.day && direction && (group != 0 || lane == 0 && distance != 0)
+			return max(group, -group), lane, max(distance, -distance), ok
+		}); best >= 0 {
 			v.selected = best
 		}
 		return
 	}
 	center := 2*current.y + len(current.lines) + 1
-	best, bestDay, bestDistance := -1, 0, 0
-	for i, index := range v.cards {
-		block := v.blocks[index]
-		if block.day != current.day || block.group != current.group ||
-			key == windows.VK_LEFT && block.lane >= current.lane ||
-			key == windows.VK_RIGHT && block.lane <= current.lane {
-			continue
-		}
+	if best := v.nearest(func(block timetableBlock) (int, int, int, bool) {
 		distance := 2*block.y + len(block.lines) + 1 - center
-		distance = max(distance, -distance)
-		if best < 0 || distance < bestDistance {
-			best, bestDistance = i, distance
-		}
-	}
-	if best >= 0 {
+		blocked := key == windows.VK_LEFT && block.lane >= current.lane ||
+			key == windows.VK_RIGHT && block.lane <= current.lane
+		ok := block.day == current.day && block.group == current.group && !blocked
+		return 0, 0, max(distance, -distance), ok
+	}); best >= 0 {
 		v.selected = best
 		return
 	}
-	for i, index := range v.cards {
-		block := v.blocks[index]
-		day := block.day - current.day
-		if key == windows.VK_LEFT && day >= 0 || key == windows.VK_RIGHT && day <= 0 {
-			continue
-		}
-		day = max(day, -day)
-		distance := 2*block.y + len(block.lines) + 1 - center
-		distance = max(distance, -distance)
-		if best < 0 || day < bestDay || day == bestDay && distance < bestDistance {
-			best, bestDay, bestDistance = i, day, distance
-		}
-	}
-	if best >= 0 {
+	if best := v.nearest(func(block timetableBlock) (int, int, int, bool) {
+		day, distance := block.day-current.day, 2*block.y+len(block.lines)+1-center
+		ok := !(key == windows.VK_LEFT && day >= 0 || key == windows.VK_RIGHT && day <= 0)
+		return max(day, -day), 0, max(distance, -distance), ok
+	}); best >= 0 {
 		v.selected = best
 	}
 }

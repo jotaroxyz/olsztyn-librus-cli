@@ -68,60 +68,44 @@ func Attendance(w io.Writer, report *librus.Report, title string, color bool) er
 	}
 	b.WriteString("\n")
 
-	header := make([]string, len(columns))
+	header := line{cells: make([]string, len(columns))}
 	widths := make([]int, len(columns))
 	for i, column := range columns {
-		header[i] = column.header
+		header.cells[i] = column.header
 		widths[i] = utf8.RuneCountInString(column.header)
 	}
-
-	body := make([]line, 0, len(report.Rows))
+	body := make([]line, 0, len(report.Rows)+1)
 	for _, row := range report.Rows {
-		l := line{cells: cells(row), shade: shadeFor(row, rowShadeYellow, rowShadeGreen)}
-		body = append(body, l)
-		for i, cell := range l.cells {
-			if n := utf8.RuneCountInString(cell); n > widths[i] {
-				widths[i] = n
-			}
-		}
+		body = append(body, line{cells: cells(row), shade: shadeFor(row, rowShadeYellow, rowShadeGreen)})
 	}
-	totalLine := line{cells: cells(total), shade: shadeFor(total, totalShadeYellow, totalShadeGreen), bolded: true}
-	for i, cell := range totalLine.cells {
-		if n := utf8.RuneCountInString(cell); n > widths[i] {
-			widths[i] = n
-		}
-	}
-
-	b.WriteString(formatLine(line{cells: header}, widths, color))
-	b.WriteString("\n")
-	rule := strings.Repeat("─", ruleWidth(widths))
-	b.WriteString(rule)
-	b.WriteString("\n")
+	body = append(body, line{cells: cells(total), shade: shadeFor(total, totalShadeYellow, totalShadeGreen), bolded: true})
 	for _, l := range body {
-		b.WriteString(formatLine(l, widths, color))
-		b.WriteString("\n")
+		for i, cell := range l.cells {
+			widths[i] = max(widths[i], utf8.RuneCountInString(cell))
+		}
 	}
-	b.WriteString(rule)
-	b.WriteString("\n")
-	b.WriteString(formatLine(totalLine, widths, color))
-	b.WriteString("\n")
 
-	warnings := make([]string, 0, len(report.Warnings))
+	ruleWidth := 2 * (len(widths) - 1)
+	for _, width := range widths {
+		ruleWidth += width
+	}
+	rule := strings.Repeat("─", ruleWidth)
+	b.WriteString(formatLine(header, widths, color) + "\n" + rule + "\n")
+	for _, l := range body[:len(body)-1] {
+		b.WriteString(formatLine(l, widths, color) + "\n")
+	}
+	b.WriteString(rule + "\n" + formatLine(body[len(body)-1], widths, color) + "\n")
+
+	var warnings []string
 	for _, warning := range report.Warnings {
 		if text := warningText(warning); text != "" {
-			warnings = append(warnings, text)
+			warnings = append(warnings, paint(text, yellow, color))
 		}
 	}
 	if len(warnings) > 0 {
-		b.WriteString("\n")
-		for _, warning := range warnings {
-			b.WriteString(paint(warning, yellow, color))
-			b.WriteString("\n")
-		}
+		b.WriteString("\n" + strings.Join(warnings, "\n") + "\n")
 	}
-	b.WriteString("\n")
-	b.WriteString(footer)
-	b.WriteString("\n")
+	b.WriteString("\n" + footer + "\n")
 
 	_, err := io.WriteString(w, b.String())
 	return err
@@ -197,14 +181,6 @@ func cells(row librus.Row) []string {
 	return out
 }
 
-func ruleWidth(widths []int) int {
-	total := 0
-	for _, width := range widths {
-		total += width
-	}
-	return total + 2*(len(widths)-1)
-}
-
 func formatLine(l line, widths []int, color bool) string {
 	parts := make([]string, len(l.cells))
 	for i, cell := range l.cells {
@@ -212,31 +188,19 @@ func formatLine(l line, widths []int, color bool) string {
 		if columns[i].shade {
 			shade = l.shade
 		}
+		pad := strings.Repeat(" ", max(0, widths[i]-utf8.RuneCountInString(cell)))
 		if i == 0 {
-			parts[i] = paint(padRight(cell, widths[i]), shade, color)
+			cell += pad
 		} else {
-			parts[i] = paint(padLeft(cell, widths[i]), shade, color)
+			cell = pad + cell
 		}
+		parts[i] = paint(cell, shade, color)
 	}
 	code := ""
 	if l.bolded {
 		code = bold
 	}
 	return paint(strings.Join(parts, "  "), code, color)
-}
-
-func padRight(s string, width int) string {
-	if n := width - utf8.RuneCountInString(s); n > 0 {
-		return s + strings.Repeat(" ", n)
-	}
-	return s
-}
-
-func padLeft(s string, width int) string {
-	if n := width - utf8.RuneCountInString(s); n > 0 {
-		return strings.Repeat(" ", n) + s
-	}
-	return s
 }
 
 func paint(s, code string, enabled bool) string {

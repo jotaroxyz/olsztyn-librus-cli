@@ -7,27 +7,29 @@ import (
 	"librus/internal/librus"
 )
 
-func Exams(w io.Writer, items []librus.Exam) error {
+// agenda writes a titled item list; an empty list still prints "Brak wpisów".
+func agenda[T any](w io.Writer, title string, items []T, list func(*strings.Builder, T)) error {
 	var b strings.Builder
-	b.WriteString("Nadchodzące sprawdziany\n")
+	b.WriteString(title)
 	if len(items) == 0 {
 		b.WriteString("Brak wpisów\n")
 	}
 	for _, item := range items {
-		when := strings.TrimSpace(schoolText(item.Date) + " " + schoolText(item.TimeFrom))
-		agendaItem(&b, when, schoolText(item.Category), schoolText(item.Content))
+		list(&b, item)
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
 }
 
+func Exams(w io.Writer, items []librus.Exam) error {
+	return agenda(w, "Nadchodzące sprawdziany\n", items, func(b *strings.Builder, item librus.Exam) {
+		when := strings.TrimSpace(schoolText(item.Date) + " " + schoolText(item.TimeFrom))
+		agendaItem(b, when, schoolText(item.Category), schoolText(item.Content))
+	})
+}
+
 func Homework(w io.Writer, items []librus.Assignment) error {
-	var b strings.Builder
-	b.WriteString("Zadania domowe\n")
-	if len(items) == 0 {
-		b.WriteString("Brak wpisów\n")
-	}
-	for _, item := range items {
+	return agenda(w, "Zadania domowe\n", items, func(b *strings.Builder, item librus.Assignment) {
 		parts := []string{schoolText(item.Topic), schoolText(item.Text)}
 		if date := schoolText(item.Date); date != "" {
 			parts = append(parts, "Zadano: "+date)
@@ -35,23 +37,19 @@ func Homework(w io.Writer, items []librus.Assignment) error {
 		if due := schoolText(item.DueDate); due != "" {
 			parts = append(parts, "Termin: "+due)
 		}
-		agendaItem(&b, parts...)
-	}
-	_, err := io.WriteString(w, b.String())
-	return err
+		agendaItem(b, parts...)
+	})
 }
 
 func agendaItem(b *strings.Builder, parts ...string) {
-	sep := "- "
+	var kept []string
 	for _, part := range parts {
 		if part != "" {
-			b.WriteString(sep)
-			b.WriteString(part)
-			sep = " · "
+			kept = append(kept, part)
 		}
 	}
-	if sep == "- " {
-		b.WriteString("- —")
+	if len(kept) == 0 {
+		kept = []string{"—"}
 	}
-	b.WriteByte('\n')
+	b.WriteString("- " + strings.Join(kept, " · ") + "\n")
 }

@@ -31,6 +31,7 @@ const profilePrefix = "librus-login-"
 var (
 	errNoBrowser          = errors.New("nie znaleziono przeglądarki do logowania. Zainstaluj Microsoft Edge lub inną przeglądarkę opartą na Chromium (np. Chrome) i spróbuj ponownie.")
 	errUnsupportedBrowser = errors.New("domyślna przeglądarka nie obsługuje automatycznego logowania. Ustaw jako domyślną przeglądarkę opartą na Chromium i spróbuj ponownie.")
+	errStoredCredentials  = errors.New("zapisane dane logowania nie przywróciły dostępu; uruchom librus login")
 )
 
 // Login opens a visible browser window, waits for the user to log in, and
@@ -50,7 +51,7 @@ func LoginWithCredentials(ctx context.Context, credentials *session.Credentials)
 }
 
 func login(ctx context.Context, credentials *session.Credentials) (*session.State, error) {
-	browser, err := browserPath()
+	browser, err := browserPathWithDefault(defaultBrowserPath())
 	if err != nil {
 		return nil, err
 	}
@@ -97,9 +98,7 @@ func login(ctx context.Context, credentials *session.Credentials) (*session.Stat
 			return err
 		}),
 		chromedp.Navigate(librus.BaseURL+"/"),
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			return page.BringToFront().Do(ctx)
-		}),
+		page.BringToFront(),
 	); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -135,7 +134,7 @@ func login(ctx context.Context, credentials *session.Credentials) (*session.Stat
 
 		if credentials != nil {
 			if _, failed := capture.result(); failed {
-				return nil, errors.New("zapisane dane logowania nie przywróciły dostępu; uruchom librus login")
+				return nil, errStoredCredentials
 			}
 			if !submitted {
 				var result int
@@ -179,7 +178,7 @@ func login(ctx context.Context, credentials *session.Credentials) (*session.Stat
 				state.Credentials = captured
 			} else {
 				if !submitted || !confirmed {
-					return nil, errors.New("zapisane dane logowania nie przywróciły dostępu; uruchom librus login")
+					return nil, errStoredCredentials
 				}
 				copy := *credentials
 				state.Credentials = &copy
@@ -226,19 +225,11 @@ func readCookies(ctx context.Context) ([]session.Cookie, error) {
 		return nil, err
 	}
 
-	cookies := make([]session.Cookie, 0, len(raw))
-	for _, cookie := range raw {
-		cookies = append(cookies, session.Cookie{
-			Name:   cookie.Name,
-			Value:  cookie.Value,
-			Domain: cookie.Domain,
-		})
+	cookies := make([]session.Cookie, len(raw))
+	for index, cookie := range raw {
+		cookies[index] = session.Cookie{Name: cookie.Name, Value: cookie.Value, Domain: cookie.Domain}
 	}
 	return cookies, nil
-}
-
-func browserPath() (string, error) {
-	return browserPathWithDefault(defaultBrowserPath())
 }
 
 func browserPathWithDefault(defaultPath string) (string, error) {
@@ -292,15 +283,11 @@ func defaultBrowserPath() string {
 	if expanded, expandErr := registry.ExpandString(command); expandErr == nil {
 		command = expanded
 	}
-	return browserPathFromCommand(command)
-}
-
-func browserPathFromCommand(command string) string {
 	path := parseOpenCommand(command)
-	if isFile(path) {
-		return path
+	if !isFile(path) {
+		return ""
 	}
-	return ""
+	return path
 }
 
 func parseOpenCommand(command string) string {
@@ -320,13 +307,13 @@ func parseOpenCommand(command string) string {
 	return ""
 }
 
+var cdpBrowsers = map[string]bool{
+	"arc.exe": true, "brave.exe": true, "browser.exe": true, "chrome.exe": true, "chromium.exe": true,
+	"msedge.exe": true, "opera.exe": true, "opera_gx.exe": true, "vivaldi.exe": true, "whale.exe": true,
+}
+
 func isCDPBrowser(path string) bool {
-	switch strings.ToLower(filepath.Base(path)) {
-	case "arc.exe", "brave.exe", "browser.exe", "chrome.exe", "chromium.exe", "msedge.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe", "whale.exe":
-		return true
-	default:
-		return false
-	}
+	return cdpBrowsers[strings.ToLower(filepath.Base(path))]
 }
 
 func isFile(path string) bool {

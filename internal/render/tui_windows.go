@@ -177,9 +177,7 @@ func openConsoleScreen(in io.Reader, out io.Writer, virtualTerminal bool) (*cons
 	if err := consoleCall(activateConsoleBuffer, handle); err != nil {
 		return fail(err)
 	}
-	screen.cleanups = append(screen.cleanups, func() error {
-		return consoleCall(activateConsoleBuffer, uintptr(screen.original))
-	})
+	screen.cleanups = append(screen.cleanups, func() error { return consoleCall(activateConsoleBuffer, uintptr(screen.original)) })
 	return screen, nil
 }
 
@@ -196,10 +194,6 @@ func (s *consoleScreen) writeRegion(frame consoleFrame, origin uintptr, region *
 	size := uintptr(uint16(frame.width)) | uintptr(uint16(frame.height))<<16
 	return consoleCall(writeConsoleBuffer, s.handle, uintptr(unsafe.Pointer(&frame.cells[0])),
 		size, origin, uintptr(unsafe.Pointer(region)))
-}
-
-func (s *consoleScreen) writeFrame(frame consoleFrame, window windows.SmallRect) error {
-	return s.writeRegion(frame, 0, &window)
 }
 
 // consoleHooks are the per-view parts of the run loop; nil hooks are skipped.
@@ -238,7 +232,7 @@ func (s *consoleScreen) run(ctx context.Context, hooks consoleHooks) error {
 		}
 		if dirty {
 			frame := hooks.draw(width, height)
-			if err := s.writeFrame(frame, info.Window); err != nil {
+			if err := s.writeRegion(frame, 0, &info.Window); err != nil {
 				return err
 			}
 			if hooks.afterDraw != nil {

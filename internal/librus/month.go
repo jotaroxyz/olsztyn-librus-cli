@@ -32,15 +32,10 @@ var monthTable = []monthEntry{
 	{time.December, "grudzień", []string{"grudzień", "grudzien", "gru", "december", "dec"}},
 }
 
-var (
-	monthNames   = map[string]time.Month{}
-	monthNamesPL []string
-)
+var monthNames = map[string]time.Month{}
 
 func init() {
-	monthNamesPL = make([]string, len(monthTable)+1)
 	for _, entry := range monthTable {
-		monthNamesPL[entry.month] = entry.namePL
 		for _, alias := range entry.aliases {
 			monthNames[alias] = entry.month
 		}
@@ -73,5 +68,5 @@ func MonthNamePL(m time.Month) string {
 	if m < time.January || m > time.December {
 		return ""
 	}
-	return monthNamesPL[m]
+	return monthTable[m-time.January].namePL
 }

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 )
@@ -35,7 +35,7 @@ func resolveNames(ctx context.Context, fetcher Fetcher, records []Attendance, de
 		warnings = append(warnings, Warning{Kind: WarnSubjectCatalog})
 	}
 
-	candidates := maps.Clone(unresolved)
+	candidates := maps.Clone(unresolved) // a later week may still repair a conflicting name
 	fallback := map[FlexID]string{}
 	weeks, idsByWeek := fallbackWeeks(records, candidates)
 	fetched := false
@@ -45,10 +45,7 @@ func resolveNames(ctx context.Context, fetcher Fetcher, records []Attendance, de
 		}
 		needed := false
 		for id := range idsByWeek[week] {
-			if unresolved[id] {
-				needed = true
-				break
-			}
+			needed = needed || unresolved[id]
 		}
 		if !needed {
 			continue
@@ -69,14 +66,12 @@ func resolveNames(ctx context.Context, fetcher Fetcher, records []Attendance, de
 			warnings = append(warnings, Warning{Kind: WarnNoTimetable})
 			break
 		}
-		for _, entries := range timetable {
-			for _, entry := range entries {
-				id, name := entry.Lesson.Id, strings.TrimSpace(entry.Subject.Name)
-				// Check all candidates in fetched data, even after finding a name.
-				if candidates[id] && name != "" {
-					addUnique(fallback, id, name)
-					delete(unresolved, id)
-				}
+		for _, entry := range timetable {
+			id, name := entry.Lesson.Id, strings.TrimSpace(entry.Subject.Name)
+			// Check all candidates in fetched data, even after finding a name.
+			if candidates[id] && name != "" {
+				addUnique(fallback, id, name)
+				delete(unresolved, id)
 			}
 		}
 	}
@@ -156,28 +151,21 @@ func addUnique[V ~string](values map[FlexID]V, id FlexID, value V) {
 	}
 }
 
+// fallbackWeeks returns the dense weeks holding unresolved lesson ids, newest first.
 func fallbackWeeks(records []Attendance, candidates map[FlexID]bool) ([]string, map[string]map[FlexID]bool) {
 	idsByWeek := map[string]map[FlexID]bool{}
 	for _, record := range records {
 		id := record.Lesson.Id
-		if !candidates[id] {
-			continue
-		}
 		day, ok := parseDate(record.Date)
-		if !ok {
+		if !ok || !candidates[id] {
 			continue
 		}
-		offset := (int(day.Weekday()) + 6) % 7
-		week := day.AddDate(0, 0, -offset).Format(dateLayout)
+		week := day.AddDate(0, 0, -((int(day.Weekday()) + 6) % 7)).Format(dateLayout)
 		if idsByWeek[week] == nil {
 			idsByWeek[week] = map[FlexID]bool{}
 		}
 		idsByWeek[week][id] = true
 	}
-	weeks := make([]string, 0, len(idsByWeek))
-	for week := range idsByWeek {
-		weeks = append(weeks, week)
-	}
-	sort.Sort(sort.Reverse(sort.StringSlice(weeks)))
+	weeks := slices.SortedFunc(maps.Keys(idsByWeek), func(a, b string) int { return strings.Compare(b, a) })
 	return weeks, idsByWeek
 }

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"io"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf16"
@@ -82,7 +81,6 @@ func GradesView(ctx context.Context, in io.Reader, out io.Writer, rows []librus.
 		},
 		draw: view.draw,
 		handle: func(event consoleInput, width, height int) (bool, bool) {
-			wasDetail, wasSelected := view.detail, view.selected
 			quit, changed := view.handle(event, width, height)
 			if quit {
 				return true, false
@@ -90,7 +88,7 @@ func GradesView(ctx context.Context, in io.Reader, out io.Writer, rows []librus.
 			if active != nil && (!view.detail || len(view.boxes) == 0 || active.grade != view.boxes[view.selected].grade) {
 				active.cancel()
 			}
-			return false, changed || wasDetail != view.detail || wasSelected != view.selected
+			return false, changed
 		},
 	})
 }
@@ -124,28 +122,25 @@ type gradesView struct {
 	boxes                                 []gradeBox
 	loaded                                map[int]gradeDetailsResult
 	selected, offset, detailOffset, total int
-	detail, averagesAvailable             bool
+	detail                                bool
 }
 
 func newGradesView(rows []librus.GradeRow, averages []librus.SubjectAverage, available bool) *gradesView {
-	view := &gradesView{rows: rows, averagesAvailable: available, loaded: make(map[int]gradeDetailsResult)}
-	byID := make(map[librus.FlexID]int)
+	view := &gradesView{rows: rows, loaded: make(map[int]gradeDetailsResult)}
+	index := make(map[librus.FlexID]int)
 	for i, row := range rows {
-		index, exists := byID[row.SubjectID]
+		at, exists := index[row.SubjectID]
 		if !exists {
-			index = len(view.subjects)
-			byID[row.SubjectID] = index
-			view.subjects = append(view.subjects, gradesSubject{
-				id: row.SubjectID, name: gradeSubject(row.Name, row.SubjectID), average: "—",
-			})
+			at = len(view.subjects)
+			index[row.SubjectID] = at
+			view.subjects = append(view.subjects, gradesSubject{id: row.SubjectID, name: gradeSubject(row.Name, row.SubjectID), average: "—"})
 		}
-		view.subjects[index].grades = append(view.subjects[index].grades, i)
+		view.subjects[at].grades = append(view.subjects[at].grades, i)
 	}
 	if available {
 		for _, average := range averages {
-			if index, ok := byID[average.SubjectID]; ok {
-				value := strconv.FormatFloat(average.Average, 'f', 2, 64)
-				view.subjects[index].average = strings.Replace(value, ".", ",", 1)
+			if at, ok := index[average.SubjectID]; ok {
+				view.subjects[at].average = decimal(average.Average)
 			}
 		}
 	}
@@ -169,14 +164,13 @@ func (v *gradesView) layout(width int) {
 		subject := &v.subjects[i]
 		subject.y = v.total
 		for j, grade := range subject.grades {
-			row, column := j/gradeColumns, j%gradeColumns
 			v.boxes = append(v.boxes, gradeBox{
-				grade: grade, x: subjectEdge + 2 + column*7,
-				y: v.total + 1 + row*4, width: 6,
+				grade: grade, x: subjectEdge + 2 + j%gradeColumns*7,
+				y: v.total + 1 + j/gradeColumns*4, width: 6,
 			})
 		}
-		rows := max(1, (len(subject.grades)+gradeColumns-1)/gradeColumns)
-		subject.end = v.total + 1 + rows*3 + (rows - 1)
+		// A tile row occupies four lines: three of borders and one of gap.
+		subject.end = v.total + 4*max(1, (len(subject.grades)+gradeColumns-1)/gradeColumns)
 		v.total = subject.end
 	}
 	if v.selected >= len(v.boxes) {
@@ -188,10 +182,7 @@ func (v *gradesView) reveal(visible int) {
 	if visible <= 0 || len(v.boxes) == 0 {
 		return
 	}
-	box := v.boxes[v.selected]
-	if visible < 3 {
-		v.offset = box.y
-	} else if box.y < v.offset {
+	if box := v.boxes[v.selected]; visible < 3 || box.y < v.offset {
 		v.offset = box.y
 	} else if box.y+3 > v.offset+visible {
 		v.offset = box.y + 3 - visible
@@ -205,26 +196,22 @@ func (v *gradesView) move(key uint16, visible int) {
 	}
 	current := v.boxes[v.selected]
 	cx, cy := current.x+current.width/2, current.y+1
-	best, bestPrimary, bestSecondary := -1, int(^uint(0)>>1), int(^uint(0)>>1)
+	best, bestAlong, bestAcross := -1, int(^uint(0)>>1), int(^uint(0)>>1)
 	for i, box := range v.boxes {
 		if i == v.selected {
 			continue
 		}
-		x, y := box.x+box.width/2, box.y+1
-		dx, dy := x-cx, y-cy
-		valid, primary, secondary := false, 0, 0
-		switch key {
-		case windows.VK_LEFT:
-			valid, primary, secondary = dx < 0, -dx, max(dy, -dy)
-		case windows.VK_RIGHT:
-			valid, primary, secondary = dx > 0, dx, max(dy, -dy)
-		case windows.VK_UP:
-			valid, primary, secondary = dy < 0, -dy, max(dx, -dx)
-		case windows.VK_DOWN:
-			valid, primary, secondary = dy > 0, dy, max(dx, -dx)
+		// along is the signed distance in the key's direction, across the other axis.
+		along, across := box.x+box.width/2-cx, box.y+1-cy
+		if key == windows.VK_UP || key == windows.VK_DOWN {
+			along, across = across, along
 		}
-		if valid && (primary < bestPrimary || primary == bestPrimary && secondary < bestSecondary) {
-			best, bestPrimary, bestSecondary = i, primary, secondary
+		if key == windows.VK_LEFT || key == windows.VK_UP {
+			along = -along
+		}
+		across = max(across, -across)
+		if along > 0 && (along < bestAlong || along == bestAlong && across < bestAcross) {
+			best, bestAlong, bestAcross = i, along, across
 		}
 	}
 	if best < 0 {
@@ -240,31 +227,17 @@ func (v *gradesView) move(key uint16, visible int) {
 
 func (v *gradesView) openDetail(selected int) {
 	v.selected, v.detail, v.detailOffset = selected, true, 0
-	grade := v.boxes[selected].grade
-	if v.loaded[grade].err != nil {
+	if grade := v.boxes[selected].grade; v.loaded[grade].err != nil {
 		delete(v.loaded, grade)
 	}
 }
 
 func (v *gradesView) details(width int) []string {
 	grade := v.boxes[v.selected].grade
-	row := v.rows[grade]
-	date := schoolText(row.Date)
-	if date == "" {
-		date = "—"
-	}
-	value := schoolText(row.Value)
-	if value == "" {
-		value = "—"
-	}
 	result, loaded := v.loaded[grade]
-	teacher := schoolText(result.details.Teacher)
-	if teacher == "" {
-		teacher = "—"
-	}
 	texts := []string{
-		"Ocena: " + value, "Data: " + date,
-		"Nauczyciel: " + teacher,
+		"Ocena: " + orDash(v.rows[grade].Value), "Data: " + orDash(v.rows[grade].Date),
+		"Nauczyciel: " + orDash(result.details.Teacher),
 	}
 	if len(result.details.Comments) == 0 {
 		texts = append(texts, "Opis: —")
@@ -313,12 +286,11 @@ func (v *gradesView) handle(event consoleInput, width, height int) (bool, bool) 
 		return true, false
 	}
 	if key == windows.VK_ESCAPE {
-		if v.detail {
-			v.detail = false
-			v.detailOffset = 0
-			return false, true
+		if !v.detail {
+			return false, false
 		}
-		return false, false
+		v.detail, v.detailOffset = false, 0
+		return false, true
 	}
 	if width < 64 || height < 12 {
 		return false, false
@@ -360,11 +332,13 @@ func gradeCellColor(value string) uint16 {
 	}
 }
 
+// selectedTileEdges are the three lines of a selected grade tile; the middle
+// line only draws its side borders around the grade.
+var selectedTileEdges = [3]string{"┌────┐", "", "└────┘"}
+
 func (v *gradesView) draw(width, height int) consoleFrame {
 	frame := consoleFrame{width: width, height: height, cells: make([]consoleChar, width*height)}
-	for i := range frame.cells {
-		frame.cells[i] = consoleChar{char: ' ', attributes: 0x07}
-	}
+	frame.fill(0, 0, width, height, consoleChar{char: ' ', attributes: 0x07})
 	heading, noColor := headingAttr()
 	frame.text(1, 0, "Oceny", heading, width-14)
 	frame.text(max(0, width-12), 0, "[Q] Wyjdź", heading, 11)
@@ -372,11 +346,15 @@ func (v *gradesView) draw(width, height int) consoleFrame {
 		frame.text(1, 2, "Powiększ terminal do co najmniej 64 × 12.", heading, width-2)
 		return frame
 	}
-
-	left, right := 1, width-2
-	subjectEdge, averageEdge := min(25, width/3), width-15
+	left, subjectEdge, averageEdge, right := 1, min(25, width/3), width-15, width-2
 	top, contentTop, bottom := 2, 5, height-4
 	visible := bottom - contentTop
+	subjectWidth, averageWidth := subjectEdge-left-1, right-averageEdge-1
+	middleWidth := averageEdge - subjectEdge - 1
+	rule := func(start, junction, end string) string {
+		return start + strings.Repeat("─", subjectWidth) + junction + strings.Repeat("─", middleWidth) +
+			junction + strings.Repeat("─", averageWidth) + end
+	}
 	v.reveal(visible)
 	v.offset = max(0, min(v.offset, v.total-visible))
 	for y := top; y <= bottom; y++ {
@@ -384,80 +362,61 @@ func (v *gradesView) draw(width, height int) consoleFrame {
 			frame.text(x, y, "│", 0x0f, 1)
 		}
 	}
-	frame.text(left, top, "┌"+strings.Repeat("─", subjectEdge-left-1)+"┬"+strings.Repeat("─", averageEdge-subjectEdge-1)+"┬"+strings.Repeat("─", right-averageEdge-1)+"┐", 0x0f, right-left+1)
-	frame.text(left, top+1, "│", 0x0f, 1)
-	frame.text(subjectEdge, top+1, "│", 0x0f, 1)
-	frame.text(averageEdge, top+1, "│", 0x0f, 1)
-	frame.text(right, top+1, "│", 0x0f, 1)
-	frame.text(left+1, top+1, "Przedmiot", heading, subjectEdge-left-1)
-	frame.text(subjectEdge+1, top+1, "Oceny", heading, averageEdge-subjectEdge-1)
-	frame.text(averageEdge+1, top+1, "Śr. ważona", heading, right-averageEdge-1)
-	frame.text(left, top+2, "├"+strings.Repeat("─", subjectEdge-left-1)+"┼"+strings.Repeat("─", averageEdge-subjectEdge-1)+"┼"+strings.Repeat("─", right-averageEdge-1)+"┤", 0x0f, right-left+1)
-	for y := contentTop; y <= bottom; y++ {
-		frame.text(subjectEdge, y, "│", 0x0f, 1)
-		frame.text(averageEdge, y, "│", 0x0f, 1)
-	}
+	frame.text(left, top, rule("┌", "┬", "┐"), 0x0f, right-left+1)
+	frame.text(left+1, top+1, "Przedmiot", heading, subjectWidth)
+	frame.text(subjectEdge+1, top+1, "Oceny", heading, middleWidth)
+	frame.text(averageEdge+1, top+1, "Śr. ważona", heading, averageWidth)
+	frame.text(left, top+2, rule("├", "┼", "┤"), 0x0f, right-left+1)
 	for _, subject := range v.subjects {
-		line := contentTop + subject.y - v.offset
-		if line >= contentTop && line < bottom {
-			frame.text(left, line, "├"+strings.Repeat("─", subjectEdge-left-1)+"┼"+strings.Repeat("─", averageEdge-subjectEdge-1)+"┼"+strings.Repeat("─", right-averageEdge-1)+"┤", 0x0f, right-left+1)
+		if line := contentTop + subject.y - v.offset; line >= contentTop && line < bottom {
+			frame.text(left, line, rule("├", "┼", "┤"), 0x0f, right-left+1)
 		}
 		start, end := max(subject.y+1, v.offset), min(subject.end, v.offset+visible)
-		if start < end {
-			labelY := contentTop + (start+end-1)/2 - v.offset
-			subjectWidth, averageWidth := subjectEdge-left-1, right-averageEdge-1
-			name := subject.name
-			if len(utf16.Encode([]rune(name))) > subjectWidth {
-				var initials []rune
-				for _, word := range strings.Fields(name) {
-					initials = append(initials, unicode.ToUpper([]rune(word)[0]))
-				}
-				name = string(initials)
-			}
-			nameWidth := min(subjectWidth, len(utf16.Encode([]rune(name))))
-			averageLength := min(averageWidth, len(utf16.Encode([]rune(subject.average))))
-			frame.text(left+1+(subjectWidth-nameWidth)/2, labelY, name, 0x07, subjectWidth)
-			frame.text(averageEdge+1+(averageWidth-averageLength)/2, labelY, subject.average, 0x07, averageWidth)
+		if start >= end {
+			continue
 		}
+		name := subject.name
+		if len(utf16.Encode([]rune(name))) > subjectWidth {
+			var initials []rune
+			for _, word := range strings.Fields(name) {
+				initials = append(initials, unicode.ToUpper([]rune(word)[0]))
+			}
+			name = string(initials)
+		}
+		labelY := contentTop + (start+end-1)/2 - v.offset
+		frame.text(left+1+max(0, (subjectWidth-len(utf16.Encode([]rune(name))))/2), labelY, name, 0x07, subjectWidth)
+		frame.text(averageEdge+1+max(0, (averageWidth-len(utf16.Encode([]rune(subject.average))))/2), labelY, subject.average, 0x07, averageWidth)
 	}
-	frame.text(left, bottom, "└"+strings.Repeat("─", subjectEdge-left-1)+"┴"+strings.Repeat("─", averageEdge-subjectEdge-1)+"┴"+strings.Repeat("─", right-averageEdge-1)+"┘", 0x0f, right-left+1)
+	frame.text(left, bottom, rule("└", "┴", "┘"), 0x0f, right-left+1)
 	for i, box := range v.boxes {
 		y := contentTop + box.y - v.offset
 		if y+2 < contentTop || y >= bottom || box.x < subjectEdge || box.x+box.width > averageEdge {
 			continue
 		}
-		value := schoolText(v.rows[box.grade].Value)
-		if value == "" {
-			value = "—"
-		}
-		gradeColor := gradeCellColor(value)
+		value := orDash(v.rows[box.grade].Value)
+		color := gradeCellColor(value)
 		if noColor {
-			gradeColor = 0x07
+			color = 0x07
 		}
-		for row := 0; row < 3; row++ {
+		for row, edge := range selectedTileEdges {
 			line := y + row
 			if line < contentTop || line >= bottom {
 				continue
 			}
-			frame.text(box.x, line, "      ", gradeColor, box.width)
-			if i == v.selected {
-				borderColor := gradeColor&0xf0 | 0x0f
-				switch row {
-				case 0:
-					frame.text(box.x, line, "┌────┐", borderColor, box.width)
-				case 1:
-					frame.text(box.x, line, "│", borderColor, 1)
-					frame.text(box.x+box.width-1, line, "│", borderColor, 1)
-				case 2:
-					frame.text(box.x, line, "└────┘", borderColor, box.width)
-				}
+			frame.text(box.x, line, "      ", color, box.width)
+			if i != v.selected {
+				continue
 			}
+			if edge == "" {
+				border := color&0xf0 | 0x0f
+				frame.text(box.x, line, "│", border, 1)
+				frame.text(box.x+box.width-1, line, "│", border, 1)
+				continue
+			}
+			frame.text(box.x, line, edge, color&0xf0|0x0f, box.width)
 		}
-		innerWidth := box.width - 2
-		textX := box.x + 1 + max(0, (innerWidth-len(utf16.Encode([]rune(value))))/2)
-		line := y + 1
-		if line >= contentTop && line < bottom {
-			frame.text(textX, line, value, gradeColor, innerWidth)
+		if line := y + 1; line >= contentTop && line < bottom {
+			frame.text(box.x+1+max(0, (box.width-2-len(utf16.Encode([]rune(value))))/2), line, value, color, box.width-2)
 		}
 	}
 	if len(v.rows) == 0 {

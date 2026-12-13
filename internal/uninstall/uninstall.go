@@ -81,12 +81,11 @@ func launch(uninstaller string) error {
 	}
 	path := script.Name()
 	content := fmt.Sprintf("@echo off\r\nping -n 3 127.0.0.1 >nul\r\n\"%s\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART\r\ndel \"%%~f0\" >nul 2>&1\r\n", uninstaller)
-	if _, err := script.WriteString(content); err != nil {
-		script.Close()
-		os.Remove(path)
-		return err
+	_, err = script.WriteString(content)
+	if closeErr := script.Close(); err == nil {
+		err = closeErr
 	}
-	if err := script.Close(); err != nil {
+	if err != nil {
 		os.Remove(path)
 		return err
 	}

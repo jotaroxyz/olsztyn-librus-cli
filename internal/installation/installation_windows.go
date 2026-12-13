@@ -104,7 +104,8 @@ func Convert(ctx context.Context) error {
 }
 
 func hasPathConflictValues(stored, effective, legacyDir, currentDir string) bool {
-	return hasPathEntry(stored+";"+effective, legacyDir) && hasPathEntry(stored+";"+effective, currentDir)
+	paths := stored + ";" + effective
+	return hasPathEntry(paths, legacyDir) && hasPathEntry(paths, currentDir)
 }
 
 func convert(ctx context.Context, store pathStore, legacyDir, currentDir, executable string, migrate func(string, string) error, removeDir func(string) error) error {
@@ -191,8 +192,9 @@ func pathWithin(path, parent string) bool {
 }
 
 func hasPathEntry(value, target string) bool {
+	target = normalizePathEntry(target)
 	for _, entry := range splitPathEntries(value) {
-		if equalPathEntry(entry, target) {
+		if strings.EqualFold(normalizePathEntry(entry), target) {
 			return true
 		}
 	}
@@ -200,17 +202,15 @@ func hasPathEntry(value, target string) bool {
 }
 
 func removePathEntry(value, target string) (string, bool) {
+	target = normalizePathEntry(target)
 	entries := splitPathEntries(value)
 	filtered := make([]string, 0, len(entries))
-	removed := false
 	for _, entry := range entries {
-		if equalPathEntry(entry, target) {
-			removed = true
-			continue
+		if !strings.EqualFold(normalizePathEntry(entry), target) {
+			filtered = append(filtered, entry)
 		}
-		filtered = append(filtered, entry)
 	}
-	if !removed {
+	if len(filtered) == len(entries) {
 		return value, false
 	}
 	return strings.Join(filtered, ";"), true
@@ -232,12 +232,6 @@ func splitPathEntries(value string) []string {
 		}
 	}
 	return append(entries, value[start:])
-}
-
-func equalPathEntry(entry, target string) bool {
-	entry = normalizePathEntry(entry)
-	target = normalizePathEntry(target)
-	return entry != "" && target != "" && strings.EqualFold(entry, target)
 }
 
 func normalizePathEntry(entry string) string {

@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"time"
 	_ "time/tzdata" // Windows may not have an IANA time zone database.
 
@@ -19,8 +18,7 @@ import (
 
 func runGrades(cmd commandDescriptor, ctx context.Context, deps Deps, args []string, out, errOut io.Writer) int {
 	flags := commandFlags(cmd.name)
-	var average bool
-	flags.BoolVar(&average, "average", false, "")
+	average := flags.Bool("average", false, "")
 	if done, code := parseFlags(flags, args, cmd.usage, out, errOut); done {
 		return code
 	}
@@ -29,71 +27,55 @@ func runGrades(cmd commandDescriptor, ctx context.Context, deps Deps, args []str
 	if code != 0 {
 		return code
 	}
-	var writeReport func() error
-	var err error
-	if average {
-		var rows []librus.SubjectAverage
-		rows, err = client.Averages(ctx)
-		writeReport = func() error { return render.Averages(out, rows) }
-	} else {
-		var book librus.GradeBook
-		book, err = client.GradesBook(ctx)
-		rows := book.Rows
-		writeReport = func() error { return render.Grades(out, rows) }
-		input := deps.Stdin
-		if input == nil {
-			input = os.Stdin
-		}
-		if err == nil && render.Interactive(input, out) {
-			var averages []librus.SubjectAverage
-			var averageErr error
-			if len(rows) > 0 {
-				averages, averageErr = client.AveragesFor(ctx, book)
-			}
-			if errors.Is(averageErr, context.Canceled) {
-				err = averageErr
-			}
-			writeReport = func() error {
-				if averageErr != nil {
-					fmt.Fprint(errOut, "Średnie niedostępne. ")
-					reportError(errOut, averageErr)
-				}
-				return render.GradesView(ctx, input, out, rows, averages, averageErr == nil, func(ctx context.Context, id librus.FlexID) (librus.GradeDetails, error) {
-					return client.GradeDetails(ctx, book, id)
-				})
-			}
-		}
+	if *average {
+		rows, err := client.Averages(ctx)
+		return finishSchool(ctx, errOut, err, func() error { return render.Averages(out, rows) })
 	}
-	return finishSchool(ctx, errOut, err, writeReport)
+	book, err := client.GradesBook(ctx)
+	rows := book.Rows
+	if err != nil || !render.Interactive(deps.stdin(), out) {
+		return finishSchool(ctx, errOut, err, func() error { return render.Grades(out, rows) })
+	}
+	var averages []librus.SubjectAverage
+	var averageErr error
+	if len(rows) > 0 {
+		averages, averageErr = client.AveragesFor(ctx, book)
+	}
+	if errors.Is(averageErr, context.Canceled) {
+		return ExitInterrupted
+	}
+	if averageErr != nil {
+		fmt.Fprint(errOut, "Średnie niedostępne. ")
+		reportError(errOut, averageErr)
+	}
+	return finishSchool(ctx, errOut, nil, func() error {
+		return render.GradesView(ctx, deps.stdin(), out, rows, averages, averageErr == nil, func(ctx context.Context, id librus.FlexID) (librus.GradeDetails, error) {
+			return client.GradeDetails(ctx, book, id)
+		})
+	})
 }
 
 func runTimetableCmd(cmd commandDescriptor, ctx context.Context, deps Deps, args []string, out, errOut io.Writer) int {
 	flags := commandFlags(cmd.name)
-	var tomorrow bool
-	var dateArg string
-	flags.BoolVar(&tomorrow, "tomorrow", false, "")
-	flags.StringVar(&dateArg, "d", "", "")
+	tomorrow := flags.Bool("tomorrow", false, "")
+	dateArg := flags.String("d", "", "")
 	if done, code := parseFlags(flags, args, cmd.usage, out, errOut); done {
 		return code
 	}
 
 	dateSpecified := false
-	flags.Visit(func(f *flag.Flag) {
-		if f.Name == "d" {
-			dateSpecified = true
-		}
-	})
-	var first, last time.Time
-	if dateSpecified && tomorrow {
+	flags.Visit(func(f *flag.Flag) { dateSpecified = dateSpecified || f.Name == "d" })
+	if dateSpecified && *tomorrow {
 		return fail(errOut, "opcje --d i --tomorrow wykluczają się", cmd.usage)
 	}
+	warsaw, code := warsawLocation(errOut)
+	if code != 0 {
+		return code
+	}
+	var first, last time.Time
 	if dateSpecified {
-		warsaw, code := warsawLocation(errOut)
-		if code != 0 {
-			return code
-		}
 		var err error
-		first, last, err = parseTimetableDateRange(dateArg, warsaw)
+		first, last, err = parseTimetableDateRange(*dateArg, warsaw)
 		if err != nil {
 			return fail(errOut, err.Error(), cmd.usage)
 		}
@@ -107,12 +89,8 @@ func runTimetableCmd(cmd commandDescriptor, ctx context.Context, deps Deps, args
 		if deps.Now == nil {
 			return missingDependency(errOut, "zegar")
 		}
-		warsaw, code := warsawLocation(errOut)
-		if code != 0 {
-			return code
-		}
 		day := deps.Now().In(warsaw)
-		if tomorrow {
+		if *tomorrow {
 			day = day.AddDate(0, 0, 1)
 		}
 		first = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, warsaw)
@@ -120,24 +98,18 @@ func runTimetableCmd(cmd commandDescriptor, ctx context.Context, deps Deps, args
 	}
 
 	var year *librus.SchoolYear
-	var err error
 	if dateSpecified {
+		var err error
 		year, err = client.SchoolYear(ctx)
 		if err != nil {
 			return reportError(errOut, err)
 		}
 	}
 	load := func(ctx context.Context, from, to time.Time) ([]librus.PlanDay, error) {
-		return loadTimetable(ctx, client, year, from, to, !dateSpecified && !tomorrow)
+		return loadTimetable(ctx, client, year, from, to, !dateSpecified && !*tomorrow)
 	}
-	var days []librus.PlanDay
-	days, err = load(ctx, first, last)
-	input := deps.Stdin
-	if input == nil {
-		input = os.Stdin
-	}
-	writeReport := func() error { return render.TimetableView(ctx, input, out, days, load) }
-	return finishSchool(ctx, errOut, err, writeReport)
+	days, err := load(ctx, first, last)
+	return finishSchool(ctx, errOut, err, func() error { return render.TimetableView(ctx, deps.stdin(), out, days, load) })
 }
 
 func runExams(cmd commandDescriptor, ctx context.Context, deps Deps, args []string, out, errOut io.Writer) int {
@@ -156,11 +128,8 @@ func runExams(cmd commandDescriptor, ctx context.Context, deps Deps, args []stri
 	if code != 0 {
 		return code
 	}
-	day := deps.Now().In(warsaw)
-	var items []librus.Exam
-	items, err := client.Exams(ctx, day)
-	writeReport := func() error { return render.Exams(out, items) }
-	return finishSchool(ctx, errOut, err, writeReport)
+	items, err := client.Exams(ctx, deps.Now().In(warsaw))
+	return finishSchool(ctx, errOut, err, func() error { return render.Exams(out, items) })
 }
 
 func runHomework(cmd commandDescriptor, ctx context.Context, deps Deps, args []string, out, errOut io.Writer) int {
@@ -172,10 +141,8 @@ func runHomework(cmd commandDescriptor, ctx context.Context, deps Deps, args []s
 	if code != 0 {
 		return code
 	}
-	var items []librus.Assignment
 	items, err := client.Homework(ctx)
-	writeReport := func() error { return render.Homework(out, items) }
-	return finishSchool(ctx, errOut, err, writeReport)
+	return finishSchool(ctx, errOut, err, func() error { return render.Homework(out, items) })
 }
 
 func finishSchool(ctx context.Context, errOut io.Writer, err error, writeReport func() error) int {
@@ -224,19 +191,23 @@ func authClient(ctx context.Context, deps Deps, errOut io.Writer) (*librus.Clien
 	if deps.Store == nil {
 		return nil, missingDependency(errOut, "sesja")
 	}
-	state, err := loadSession(deps)
+	state, err := deps.Store.Load()
 	if err != nil {
 		return nil, reportSessionError(errOut, err)
+	}
+	if !state.Usable() {
+		return nil, reportSessionError(errOut, session.ErrNoSession)
 	}
 	if deps.NewClient == nil {
 		return nil, missingDependency(errOut, "klient API")
 	}
 	credentials := state.Credentials
-	if credentials != nil && credentials.Username != "" && credentials.Password != "" && deps.LoginWithCredentials == nil {
+	remembered := credentials != nil && credentials.Username != "" && credentials.Password != ""
+	if remembered && deps.LoginWithCredentials == nil {
 		return nil, missingDependency(errOut, "automatyczne logowanie")
 	}
 	client := deps.NewClient(state)
-	if credentials != nil && credentials.Username != "" && credentials.Password != "" {
+	if remembered {
 		saved := *credentials
 		client.Reauthenticate = func(ctx context.Context) (*session.State, error) {
 			if err := ctx.Err(); err != nil {

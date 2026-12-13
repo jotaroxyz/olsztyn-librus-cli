@@ -41,10 +41,8 @@ type gradeRecord struct {
 	IsConstituent                             *bool
 }
 
-// GradeBook is one fetched Grades page: display rows, the detail
-// records keyed by grade id, and the raw records for weighted averages.
-// It replaces the former hidden Client cache; nothing is shared between
-// calls.
+// GradeBook is one fetched Grades page: display rows, the detail records
+// keyed by grade id, and the raw records for weighted averages.
 type GradeBook struct {
 	Rows    []GradeRow
 	records []gradeRecord
@@ -90,16 +88,6 @@ func (c *Client) GradesBook(ctx context.Context) (GradeBook, error) {
 	return book, nil
 }
 
-// Grades returns display rows. Compatibility wrapper over GradesBook;
-// it keeps no state on the client.
-func (c *Client) Grades(ctx context.Context) ([]GradeRow, error) {
-	book, err := c.GradesBook(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return book.Rows, nil
-}
-
 type gradeCategory struct {
 	Id                FlexID
 	Weight            FlexID
@@ -114,8 +102,8 @@ type weightedGrade struct {
 }
 
 // averagesFrom computes weighted averages from already-fetched grade
-// records, without refetching the Grades list. A nil names map means
-// subject names are fetched here, and only when a total needs one.
+// records. A nil names map means subject names are fetched only when a total
+// needs one.
 func (c *Client) averagesFrom(ctx context.Context, grades []gradeRecord, names map[FlexID]string) ([]SubjectAverage, error) {
 	if len(grades) == 0 {
 		return nil, nil
@@ -199,17 +187,13 @@ func (c *Client) averagesFrom(ctx context.Context, grades []gradeRecord, names m
 		rows[i].Name = names[rows[i].SubjectID]
 	}
 	slices.SortFunc(rows, func(a, b SubjectAverage) int {
-		if n := ComparePL(a.Name, b.Name); n != 0 {
-			return n
-		}
-		return cmp.Compare(a.SubjectID, b.SubjectID)
+		return cmp.Or(ComparePL(a.Name, b.Name), cmp.Compare(a.SubjectID, b.SubjectID))
 	})
 	return rows, nil
 }
 
-// Averages fetches grades and computes weighted averages. Compatibility
-// wrapper for callers that have no GradeBook; subject names are fetched
-// only when an average needs one, as before.
+// Averages fetches grades and computes weighted averages. Subject names are
+// fetched only when an average needs one.
 func (c *Client) Averages(ctx context.Context) ([]SubjectAverage, error) {
 	grades, err := apiList[gradeRecord](c, ctx, "Grades", "Grades")
 	if err != nil || len(grades) == 0 {
@@ -218,8 +202,8 @@ func (c *Client) Averages(ctx context.Context) ([]SubjectAverage, error) {
 	return c.averagesFrom(ctx, grades, nil)
 }
 
-// AveragesFor computes weighted averages from an already-fetched
-// GradeBook, without fetching the Grades or Subjects lists again.
+// AveragesFor computes weighted averages from an already-fetched GradeBook,
+// without fetching the Grades or Subjects lists again.
 func (c *Client) AveragesFor(ctx context.Context, book GradeBook) ([]SubjectAverage, error) {
 	return c.averagesFrom(ctx, book.records, book.names)
 }

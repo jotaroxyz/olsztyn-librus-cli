@@ -1,7 +1,7 @@
 package librus
 
 import (
-	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -71,19 +71,18 @@ type FlexID string
 
 func (f *FlexID) UnmarshalJSON(b []byte) error {
 	s := strings.TrimSpace(string(b))
-	if s == "" || s == "null" {
+	switch {
+	case s == "" || s == "null":
 		*f = ""
-		return nil
-	}
-	if s[0] == '"' {
+	case s[0] == '"':
 		var v string
 		if err := json.Unmarshal(b, &v); err != nil {
 			return err
 		}
 		*f = FlexID(v)
-		return nil
+	default:
+		*f = FlexID(s)
 	}
-	*f = FlexID(s)
 	return nil
 }
 
@@ -120,32 +119,19 @@ type Entry struct {
 	} `json:"Subject"`
 }
 
-// Timetable flattens both shapes seen in the API: [][]Entry and []Entry.
-type Timetable map[string][]Entry
+// Timetable is one week decoded into a single entry list: the API returns each
+// day as either [][]Entry or []Entry.
+type Timetable []Entry
 
-func (t *Timetable) UnmarshalJSON(b []byte) error {
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(b, &raw); err != nil {
-		return err
-	}
-	if raw == nil {
-		*t = nil
-		return nil
-	}
-	out, err := flattenTimetableDays(raw)
-	if err != nil {
-		return err
-	}
-	*t = out
-	return nil
-}
-
-// decodeTimetableDays parses the Timetable envelope, returning nil when it is
-// missing or null.
+// decodeTimetableDays parses the Timetable envelope; a missing or null
+// timetable is errMissingTimetable.
 func decodeTimetableDays(body []byte) (map[string]json.RawMessage, error) {
 	var res struct{ Timetable map[string]json.RawMessage }
 	if err := json.Unmarshal(body, &res); err != nil {
 		return nil, fmt.Errorf("Timetable: %w", err)
+	}
+	if res.Timetable == nil {
+		return nil, errMissingTimetable
 	}
 	return res.Timetable, nil
 }
@@ -185,32 +171,9 @@ func decodeTimetableSlots[T any](raw json.RawMessage, lessonNo func(T) FlexID) (
 	return slots, nil
 }
 
-func flattenTimetableDays(days map[string]json.RawMessage) (Timetable, error) {
-	if days == nil {
-		return nil, nil
-	}
-	out := make(Timetable, len(days))
-	for key, value := range days {
-		slots, err := decodeTimetableSlots[Entry](value, nil)
-		if err != nil {
-			return nil, fmt.Errorf("Timetable[%s]: %w", key, err)
-		}
-		for _, slot := range slots {
-			for _, entry := range slot {
-				if entry == nil {
-					out[key] = append(out[key], Entry{})
-				} else {
-					out[key] = append(out[key], *entry)
-				}
-			}
-		}
-	}
-	return out, nil
-}
-
 // RenewalPolicy selects the recovery behaviour of a Client. The zero value,
-// Response, blocks cross-origin redirects and performs no token renewal:
-// it is the login-polling client. Command allows one portal token renewal
+// RenewalNone, blocks cross-origin redirects and performs no token renewal: it
+// is the login-polling client. RenewalCommand allows one portal token renewal
 // and one reauthentication per client, consumed on first eligible use.
 type RenewalPolicy int
 
@@ -223,10 +186,6 @@ const (
 type renewalBudget struct {
 	portalRenewalLeft bool
 	reauthenticated   bool
-}
-
-func (b *renewalBudget) portalLeft(policy RenewalPolicy) bool {
-	return policy == RenewalCommand && b.portalRenewalLeft
 }
 
 type Client struct {
@@ -247,17 +206,11 @@ type renewedSession struct {
 }
 
 func NewClient(state *session.State) *Client {
-	c := &Client{
-		BaseURL: BaseURL,
-		HTTP:    &http.Client{Timeout: httpTimeout},
-	}
+	c := &Client{BaseURL: BaseURL, HTTP: &http.Client{Timeout: httpTimeout}}
 	if state != nil {
-		c.UserAgent = state.UserAgent
-		c.Cookies = state.Cookies
+		c.UserAgent, c.Cookies = state.UserAgent, state.Cookies
 	}
-	if c.UserAgent == "" {
-		c.UserAgent = DefaultUserAgent
-	}
+	c.UserAgent = cmp.Or(c.UserAgent, DefaultUserAgent)
 	return c
 }
 
@@ -314,11 +267,24 @@ func (c *Client) Timetables(ctx context.Context, weekStart string) (Timetable, e
 		if err != nil {
 			return nil, err
 		}
-		if days == nil {
-			// a missing timetable must not validate a renewed session.
-			return nil, errMissingTimetable
+		var entries Timetable
+		for key, raw := range days {
+			slots, err := decodeTimetableSlots[Entry](raw, nil)
+			if err != nil {
+				return nil, fmt.Errorf("Timetable[%s]: %w", key, err)
+			}
+			for _, slot := range slots {
+				for _, entry := range slot {
+					if entry == nil {
+						// a null slot member is still one entry, as in the day decoder.
+						entries = append(entries, Entry{})
+						continue
+					}
+					entries = append(entries, *entry)
+				}
+			}
 		}
-		return flattenTimetableDays(days)
+		return entries, nil
 	})
 	if errors.Is(err, errMissingTimetable) {
 		return Timetable{}, nil
@@ -333,170 +299,121 @@ type fetchedResponse struct {
 	err  error
 }
 
-// fetch performs one request (transport only, no renewal or reauth). A
-// nil err return from the callbacks means the request completed; ctx.Err()
-// takes precedence. resp may be non-nil alongside err (ctx cancellation).
-func (c *Client) fetch(ctx context.Context, path string, direct bool) (fetchResult fetchedResponse, resp *http.Response, target *url.URL) {
-	resp, target, transportErr := c.send(ctx, path, direct)
-	fetchResult.err = transportErr
-	if transportErr != nil || resp == nil {
-		return fetchResult, resp, target
+// fetch performs one request. The body is kept only for a client error, where
+// an AuthError payload can classify the expiry.
+func (c *Client) fetch(ctx context.Context, path string, direct bool) (fetchedResponse, *http.Response, *url.URL) {
+	resp, target, err := c.send(ctx, path, direct)
+	if err != nil || resp == nil {
+		return fetchedResponse{err: err}, resp, target
 	}
-	fetchResult.body, fetchResult.err = readResponse(resp, path)
-	return fetchResult, resp, target
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
+	if err != nil {
+		return fetchedResponse{}, resp, target
+	}
+	if resp.StatusCode == http.StatusOK {
+		return fetchedResponse{body: body}, resp, target
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return fetchedResponse{body: body, err: &AuthError{Code: authCode(body)}}, resp, target
+	}
+	return fetchedResponse{err: &HTTPError{Status: resp.StatusCode, Path: path}}, resp, target
 }
 
-// tryPortalRenewal attempts one portal token renewal and replays the failed
-// request. It consumes the portal budget even when renewal fails, so it is
-// never repeated. handled reports whether renewal ran (and therefore
-// whether canReauth still gates reauthentication), succeeded whether the
-// renewed session was adopted after a successful decode, and err carries
-// the replay failure when renewal ran but did not succeed.
-func tryPortalRenewal[T any](c *Client, ctx context.Context, path string, target *url.URL, decode func([]byte) (T, error)) (value T, succeeded bool, handled bool, canReauth bool, err error) {
+// replayWith retries the failed request on a copy of the client after apply,
+// and adopts the replacement session only when the replay decodes. eligible
+// reports whether the replay itself failed on an expired session, so recovery
+// may continue with browser sign-in.
+func replayWith[T any](c *Client, ctx context.Context, path string, decode func([]byte) (T, error), apply func(*Client)) (value T, adopted, eligible bool, err error) {
 	var zero T
-	canReauth = true
-	if !c.renewalState.portalLeft(c.Renewal) {
-		return zero, false, false, canReauth, nil
-	}
-	old := c.savedOAuth(target.Hostname())
-	if old == "" {
-		return zero, false, false, canReauth, nil
-	}
-	c.renewalState.portalRenewalLeft = false
-	renewed := c.renew(ctx, target, old)
-	if renewed == nil || ctx.Err() != nil {
-		return zero, false, true, canReauth, nil
-	}
 	trial := *c
-	trial.renewed = renewed
+	apply(&trial)
 	fetched, _, _ := trial.fetch(ctx, path, true)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return zero, false, true, canReauth, ctxErr
-	}
-	canReauth = eligibleExpiry(fetched.body, fetched.err)
+	eligible = eligibleExpiry(fetched.body, fetched.err)
 	if fetched.err == nil {
 		value, fetched.err = decode(fetched.body)
 		if ctx.Err() == nil && fetched.err == nil {
-			c.renewed = renewed
-			return value, true, true, canReauth, nil
+			*c = trial
+			return value, true, eligible, nil
 		}
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return zero, false, true, canReauth, ctxErr
+		return zero, false, false, ctxErr
 	}
-	return zero, false, true, canReauth, fetched.err
-}
-
-// tryReauthentication performs at most one browser sign-in per client and
-// replays the failed request with the replacement session. The replacement
-// is adopted only after the replay decodes successfully. Calling it when
-// no callback is configured is a no-op.
-func tryReauthentication[T any](c *Client, ctx context.Context, path string, decode func([]byte) (T, error)) (value T, handled bool, err error) {
-	var zero T
-	if c.Reauthenticate == nil || c.renewalState.reauthenticated {
-		return zero, false, nil
-	}
-	reauthenticate := c.Reauthenticate
-	c.Reauthenticate = nil
-	c.renewalState.reauthenticated = true
-	state, reauthErr := reauthenticate(ctx)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return zero, true, ctxErr
-	}
-	if reauthErr != nil {
-		return zero, true, reauthErr
-	}
-	if !state.Usable() {
-		return zero, true, ErrUnauthorized
-	}
-	trial := *c
-	trial.Cookies, trial.UserAgent, trial.renewed = state.Cookies, state.UserAgent, nil
-	fetched, _, _ := trial.fetch(ctx, path, true)
-	var replay T
-	if fetched.err == nil {
-		replay, fetched.err = decode(fetched.body)
-	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return zero, true, ctxErr
-	}
-	if fetched.err != nil {
-		return zero, true, fetched.err
-	}
-	c.Cookies, c.UserAgent, c.renewed = trial.Cookies, trial.UserAgent, nil
-	return replay, true, nil
+	return zero, false, eligible, fetched.err
 }
 
 // getAPI is transport plus recovery: fetch, then on an eligible expiry try
-// portal renewal first, then at most one browser sign-in per client.
-// A successful decode after a replay validates the replacement session.
-func getAPI[T any](c *Client, ctx context.Context, path string, decode func([]byte) (T, error)) (T, error) {
-	var zero T
-	fetched, resp, target := c.fetch(ctx, path, false)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return zero, ctxErr
-	}
-	if fetched.err == nil {
-		value, decodeErr := decode(fetched.body)
+// portal renewal, then at most one browser sign-in per client. A canceled
+// context takes precedence over whatever the request itself reported.
+func getAPI[T any](c *Client, ctx context.Context, path string, decode func([]byte) (T, error)) (value T, err error) {
+	defer func() {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return zero, ctxErr
+			var zero T
+			value, err = zero, ctxErr
 		}
-		return value, decodeErr
+	}()
+	fetched, resp, target := c.fetch(ctx, path, false)
+	if fetched.err == nil {
+		value, err = decode(fetched.body)
+		return value, err
 	}
 	auth, expired := fetched.err.(*AuthError)
 	if !expired || (auth.Code != tokenExpiredCode && auth.Code != "") ||
 		resp == nil || resp.Request == nil || target == nil || !sameOrigin(target, resp.Request.URL) ||
 		!strings.HasPrefix(resp.Request.URL.EscapedPath(), gatewayPrefix) || !strings.HasPrefix(target.EscapedPath(), gatewayPrefix) {
-		return zero, fetched.err
+		return value, fetched.err
 	}
 	canReauth := resp.Request.Response == nil && eligibleExpiry(fetched.body, fetched.err)
-	if auth.Code == tokenExpiredCode {
-		value, succeeded, handled, allowed, renewErr := tryPortalRenewal(c, ctx, path, target, decode)
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return zero, ctxErr
-		}
-		if succeeded {
-			return value, nil
-		}
-		if handled {
-			canReauth = canReauth && allowed
-			if c.Reauthenticate != nil && !canReauth {
-				return zero, renewErr
+	if auth.Code == tokenExpiredCode && c.Renewal == RenewalCommand && c.renewalState.portalRenewalLeft {
+		if old := c.savedOAuth(target.Hostname()); old != "" {
+			c.renewalState.portalRenewalLeft = false
+			if renewed := c.renew(ctx, target, old); renewed != nil {
+				replay, adopted, allowed, replayErr := replayWith(c, ctx, path, decode, func(trial *Client) { trial.renewed = renewed })
+				if adopted {
+					return replay, nil
+				}
+				canReauth = canReauth && allowed
+				if c.Reauthenticate != nil && !canReauth {
+					return value, replayErr
+				}
 			}
 		}
 	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return zero, ctxErr
+	if !canReauth || c.Reauthenticate == nil || c.renewalState.reauthenticated {
+		return value, fetched.err
 	}
-	if !canReauth || c.Reauthenticate == nil {
-		return zero, fetched.err
-	}
-	value, handled, reauthErr := tryReauthentication(c, ctx, path, decode)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return zero, ctxErr
-	}
-	if handled {
+	reauthenticate := c.Reauthenticate
+	c.Reauthenticate = nil
+	c.renewalState.reauthenticated = true
+	state, reauthErr := reauthenticate(ctx)
+	// Do not let a canceled context run a replay; the defer above reports it.
+	if reauthErr != nil || ctx.Err() != nil {
 		return value, reauthErr
 	}
-	return zero, fetched.err
+	if !state.Usable() {
+		return value, ErrUnauthorized
+	}
+	replay, adopted, _, replayErr := replayWith(c, ctx, path, decode, func(trial *Client) {
+		trial.Cookies, trial.UserAgent, trial.renewed = state.Cookies, state.UserAgent, nil
+	})
+	if adopted {
+		return replay, nil
+	}
+	return value, replayErr
 }
 
 func eligibleExpiry(body []byte, err error) bool {
 	auth, ok := err.(*AuthError)
-	if !ok || (auth.Code != tokenExpiredCode && auth.Code != "") {
-		return false
-	}
 	var payload map[string]json.RawMessage
-	return json.Unmarshal(body, &payload) == nil && payload != nil
+	return ok && (auth.Code == tokenExpiredCode || auth.Code == "") && json.Unmarshal(body, &payload) == nil && payload != nil
 }
 
 func (c *Client) send(ctx context.Context, path string, direct bool) (*http.Response, *url.URL, error) {
 	if !strings.HasPrefix(path, "/") {
 		return nil, nil, fmt.Errorf("nieprawidłowa ścieżka: %s", path)
 	}
-	base := c.BaseURL
-	if base == "" {
-		base = BaseURL
-	}
+	base := cmp.Or(c.BaseURL, BaseURL)
 	origin, err := url.Parse(base)
 	if err != nil {
 		return nil, nil, err
@@ -511,11 +428,7 @@ func (c *Client) send(ctx context.Context, path string, direct bool) (*http.Resp
 	if err != nil {
 		return nil, nil, err
 	}
-	ua := c.UserAgent
-	if ua == "" {
-		ua = DefaultUserAgent
-	}
-	req.Header.Set("User-Agent", ua)
+	req.Header.Set("User-Agent", cmp.Or(c.UserAgent, DefaultUserAgent))
 	req.Header.Set("Accept", accept)
 	req.Header.Set("Accept-Language", "pl-PL,pl;q=0.9,en;q=0.8")
 	req.Header.Set("Referer", origin.Scheme+"://"+origin.Host+"/")
@@ -560,21 +473,6 @@ func (c *Client) send(ctx context.Context, path string, direct bool) (*http.Resp
 	}
 	resp, err := client.Do(req)
 	return resp, &target, err
-}
-
-func readResponse(resp *http.Response, path string) ([]byte, error) {
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode == http.StatusUnauthorized {
-		return body, &AuthError{Code: authCode(body)}
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, &HTTPError{Status: resp.StatusCode, Path: path}
-	}
-	return body, nil
 }
 
 func (c *Client) cookieHeader(host string, skipOAuth bool) string {
@@ -648,22 +546,18 @@ func sameOrigin(u, v *url.URL) bool {
 
 func domainMatch(domain, host string) bool {
 	d := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(domain), "."))
-	if d == "" {
-		return false
-	}
-	return host == d || strings.HasSuffix(host, "."+d)
+	return d != "" && (host == d || strings.HasSuffix(host, "."+d))
 }
 
 func authCode(body []byte) string {
 	var payload struct {
 		Code json.RawMessage `json:"Code"`
 	}
-	if err := json.Unmarshal(body, &payload); err != nil {
+	if json.Unmarshal(body, &payload) != nil {
 		return ""
 	}
-	code := bytes.TrimSpace(payload.Code)
-	if len(code) == 0 || bytes.Equal(code, []byte("null")) {
-		return ""
+	if code := strings.TrimSpace(string(payload.Code)); code != "" && code != "null" {
+		return strings.Trim(code, `"`)
 	}
-	return strings.Trim(string(code), `"`)
+	return ""
 }

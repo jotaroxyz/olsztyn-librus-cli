@@ -7,13 +7,14 @@ import (
 	"io"
 )
 
+// plainUsage writes the usage line of a command without options.
+func plainUsage(name string) func(io.Writer) {
+	return func(w io.Writer) { fmt.Fprintln(w, "Użycie: librus "+name) }
+}
+
 func usage(w io.Writer) {
 	fmt.Fprint(w, "Użycie: librus <polecenie> [opcje]\n\nPolecenia:\n")
-	for _, cmd := range commands {
-		if cmd.helpListing && !cmd.global {
-			fmt.Fprintf(w, "  %-13s%s\n", cmd.name, cmd.summary)
-		}
-	}
+	listCommands(w, false)
 	fmt.Fprint(w, `
 Opcje frekwencji:
   --m MIESIĄC      Wybrany miesiąc roku szkolnego (listopad, november, 11)
@@ -21,23 +22,15 @@ Opcje frekwencji:
 
 Globalne:
 `)
+	listCommands(w, true)
+}
+
+func listCommands(w io.Writer, global bool) {
 	for _, cmd := range commands {
-		if cmd.helpListing && cmd.global {
+		if cmd.global == global {
 			fmt.Fprintf(w, "  %-13s%s\n", cmd.name, cmd.summary)
 		}
 	}
-}
-
-func convertUsage(w io.Writer) {
-	fmt.Fprintln(w, "Użycie: librus --convert")
-}
-
-func loginUsage(w io.Writer) {
-	fmt.Fprintln(w, "Użycie: librus login")
-}
-
-func logoutUsage(w io.Writer) {
-	fmt.Fprintln(w, "Użycie: librus logout")
 }
 
 func updateUsage(w io.Writer) {
@@ -65,15 +58,14 @@ func frekwencjaUsage(w io.Writer) {
 `)
 }
 
+// schoolUsageArgs is the options part of a school command's usage line.
+var schoolUsageArgs = map[string]string{
+	"grades":    " [--average]",
+	"timetable": " [--tomorrow | --d DATA]",
+}
+
 func schoolUsage(w io.Writer, command string) {
-	fmt.Fprintf(w, "Użycie: librus %s", command)
-	if command == "grades" {
-		fmt.Fprint(w, " [--average]")
-	}
-	if command == "timetable" {
-		fmt.Fprint(w, " [--tomorrow | --d DATA]")
-	}
-	fmt.Fprint(w, "\n\n")
+	fmt.Fprintf(w, "Użycie: librus %s%s\n\n", command, schoolUsageArgs[command])
 	switch command {
 	case "grades":
 		fmt.Fprintln(w, "  Wszystkie oceny z podstawowego wykazu zwróconego przez API.")

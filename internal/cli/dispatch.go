@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"time"
 
 	"librus/internal/librus"
@@ -34,6 +35,14 @@ type Deps struct {
 	Stdin                io.Reader
 	Stdout               io.Writer
 	Stderr               io.Writer
+}
+
+// stdin is the interactive input, defaulting to the process stdin.
+func (d Deps) stdin() io.Reader {
+	if d.Stdin == nil {
+		return os.Stdin
+	}
+	return d.Stdin
 }
 
 func Run(ctx context.Context, args []string, deps Deps) int {
@@ -67,14 +76,12 @@ func Run(ctx context.Context, args []string, deps Deps) int {
 		usage(out)
 		return 0
 	}
-	if cmd, ok := lookupCommand(args[0]); ok && cmd.help {
+	cmd, known := lookupCommand(args[0])
+	if known && cmd.help {
 		usage(out)
 		return 0
 	}
-
-	command, rest := args[0], args[1:]
-	cmd, _ := lookupCommand(command)
-	code := dispatch(ctx, command, rest, deps, out, errOut)
+	code := dispatch(cmd, known, ctx, deps, args, out, errOut)
 	if code != ExitInterrupted && !cmd.skipsUpdateNotice && deps.NotifyUpdate != nil {
 		deps.NotifyUpdate(ctx, errOut)
 	}
@@ -87,7 +94,6 @@ type commandDescriptor struct {
 	name                string
 	aliases             []string
 	summary             string
-	helpListing         bool
 	global              bool
 	help                bool
 	beforeConflictCheck bool
@@ -102,45 +108,39 @@ var commands []commandDescriptor
 
 func init() {
 	commands = []commandDescriptor{
-		{name: "login", summary: "Zaloguj się przez przeglądarkę i zapisz sesję", helpListing: true, handler: runLogin, usage: loginUsage},
-		{name: "logout", summary: "Usuń zapisaną sesję", helpListing: true, handler: runLogout, usage: logoutUsage},
-		{name: "frekwencja", summary: "Pokaż frekwencję", helpListing: true, handler: runFrekwencja, usage: frekwencjaUsage},
-		{name: "grades", summary: "Pokaż oceny", helpListing: true, handler: runGrades, usage: func(w io.Writer) { schoolUsage(w, "grades") }},
-		{name: "timetable", summary: "Pokaż plan tygodnia (z --tomorrow: jutro, z --d: wybrany zakres)", helpListing: true, handler: runTimetableCmd, usage: func(w io.Writer) { schoolUsage(w, "timetable") }},
-		{name: "exams", summary: "Pokaż nadchodzące sprawdziany i egzaminy", helpListing: true, handler: runExams, usage: func(w io.Writer) { schoolUsage(w, "exams") }},
-		{name: "homework", summary: "Pokaż zadania domowe według terminu oddania", helpListing: true, handler: runHomework, usage: func(w io.Writer) { schoolUsage(w, "homework") }},
-		{name: "update", summary: "Pobierz i zainstaluj nowszą wersję", helpListing: true, skipsUpdateNotice: true, handler: runUpdate, usage: updateUsage},
-		{name: "uninstall", summary: "Usuń program i wszystkie dane", helpListing: true, skipsUpdateNotice: true, handler: runUninstall, usage: uninstallUsage},
-		{name: "help", summary: "Pokaż tę pomoc", helpListing: true, help: true, skipsUpdateNotice: true, handler: runHelp, usage: usage},
-		{name: "--version", aliases: []string{"-version"}, summary: "Pokaż wersję", helpListing: true, global: true, handler: runVersion},
-		{name: "--convert", summary: "Usuń starą instalację i jej wpisy PATH", helpListing: true, global: true, beforeConflictCheck: true, skipsUpdateNotice: true, handler: runConvert, usage: convertUsage},
-		{name: "--help", aliases: []string{"-h"}, summary: "Pokaż pomoc", helpListing: true, global: true, help: true, skipsUpdateNotice: true, handler: runHelp, usage: usage},
+		{name: "login", summary: "Zaloguj się przez przeglądarkę i zapisz sesję", handler: runLogin, usage: plainUsage("login")},
+		{name: "logout", summary: "Usuń zapisaną sesję", handler: runLogout, usage: plainUsage("logout")},
+		{name: "frekwencja", summary: "Pokaż frekwencję", handler: runFrekwencja, usage: frekwencjaUsage},
+		{name: "grades", summary: "Pokaż oceny", handler: runGrades, usage: func(w io.Writer) { schoolUsage(w, "grades") }},
+		{name: "timetable", summary: "Pokaż plan tygodnia (z --tomorrow: jutro, z --d: wybrany zakres)", handler: runTimetableCmd, usage: func(w io.Writer) { schoolUsage(w, "timetable") }},
+		{name: "exams", summary: "Pokaż nadchodzące sprawdziany i egzaminy", handler: runExams, usage: func(w io.Writer) { schoolUsage(w, "exams") }},
+		{name: "homework", summary: "Pokaż zadania domowe według terminu oddania", handler: runHomework, usage: func(w io.Writer) { schoolUsage(w, "homework") }},
+		{name: "update", summary: "Pobierz i zainstaluj nowszą wersję", skipsUpdateNotice: true, handler: runUpdate, usage: updateUsage},
+		{name: "uninstall", summary: "Usuń program i wszystkie dane", skipsUpdateNotice: true, handler: runUninstall, usage: uninstallUsage},
+		{name: "help", summary: "Pokaż tę pomoc", help: true, skipsUpdateNotice: true, handler: runHelp, usage: usage},
+		{name: "--version", aliases: []string{"-version"}, summary: "Pokaż wersję", global: true, handler: runVersion},
+		{name: "--convert", summary: "Usuń starą instalację i jej wpisy PATH", global: true, beforeConflictCheck: true, skipsUpdateNotice: true, handler: runConvert, usage: plainUsage("--convert")},
+		{name: "--help", aliases: []string{"-h"}, summary: "Pokaż pomoc", global: true, help: true, skipsUpdateNotice: true, handler: runHelp, usage: usage},
 	}
 }
 
 // lookupCommand finds a descriptor by name or alias.
 func lookupCommand(name string) (commandDescriptor, bool) {
 	for _, cmd := range commands {
-		if cmd.name == name {
+		if cmd.name == name || slices.Contains(cmd.aliases, name) {
 			return cmd, true
-		}
-		for _, alias := range cmd.aliases {
-			if alias == name {
-				return cmd, true
-			}
 		}
 	}
 	return commandDescriptor{}, false
 }
 
-func dispatch(ctx context.Context, command string, rest []string, deps Deps, out, errOut io.Writer) int {
-	cmd, ok := lookupCommand(command)
-	if !ok {
-		fmt.Fprintf(errOut, "Błąd: nieznane polecenie %q.\n\n", command)
+func dispatch(cmd commandDescriptor, known bool, ctx context.Context, deps Deps, args []string, out, errOut io.Writer) int {
+	if !known {
+		fmt.Fprintf(errOut, "Błąd: nieznane polecenie %q.\n\n", args[0])
 		usage(errOut)
 		return 1
 	}
-	return cmd.handler(cmd, ctx, deps, rest, out, errOut)
+	return cmd.handler(cmd, ctx, deps, args[1:], out, errOut)
 }
 
 func runVersion(_ commandDescriptor, _ context.Context, _ Deps, _ []string, out, _ io.Writer) int {

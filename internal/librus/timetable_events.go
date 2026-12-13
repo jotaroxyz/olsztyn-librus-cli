@@ -22,27 +22,15 @@ func (c *Client) EnrichSchedule(ctx context.Context, days []PlanDay) ([]PlanDay,
 		byDate[day.Date.Format(dateLayout)] = i
 	}
 
-	events, err := homeWorks[struct {
-		homeWorkEvent
-		Id      FlexID
-		Subject ID
-	}](c, ctx)
+	events, err := homeWorks[homeWorkEvent](c, ctx)
 	if fatal := enrichmentError(ctx, err); fatal != nil {
 		return nil, fatal
 	}
 	eventsUnavailable := err != nil
-	retained := events[:0]
-	needCategories := false
-	for _, event := range events {
-		if _, ok := parseDate(event.Date); !ok {
-			continue
-		}
-		if _, ok := byDate[event.Date]; !ok {
-			continue
-		}
-		retained = append(retained, event)
-		needCategories = needCategories || strings.TrimSpace(string(event.Category.Id)) != ""
-	}
+	retained, needCategories := retainEvents(events, func(event homeWorkEvent) bool {
+		_, ok := byDate[event.Date]
+		return ok
+	})
 
 	names := make(map[FlexID]string)
 	categoriesUnavailable := false

@@ -22,11 +22,11 @@ func TimetableView(ctx context.Context, in io.Reader, out io.Writer, days []libr
 		return err
 	}
 	screen, err := openConsoleScreen(in, out, true)
-	if errors.Is(err, errConsoleVirtualTerminal) {
-		return Timetable(out, days)
-	}
 	if err != nil {
-		return err
+		if !errors.Is(err, errConsoleVirtualTerminal) {
+			return err
+		}
+		return Timetable(out, days)
 	}
 	defer func() { err = errors.Join(err, screen.close()) }()
 
@@ -68,15 +68,13 @@ type timetableLine struct {
 }
 
 type timetableBlock struct {
-	x, y, width int
-	lines       []timetableLine
-	subject     string
-	canceled    bool
-	day, slot   int
-	date        time.Time
-	display     timetableDisplayLesson
-	event       *librus.PlanEvent
-	group, lane int
+	x, y, width, day, slot, group, lane int
+	lines                               []timetableLine
+	date                                time.Time
+	display                             timetableDisplayLesson
+	event                               *librus.PlanEvent
+	subject                             string
+	canceled                            bool
 }
 
 type timetableColor struct {
@@ -84,11 +82,10 @@ type timetableColor struct {
 }
 
 type timetableSpan struct {
-	x, y                   int
-	text                   string
-	color                  timetableColor
-	noColor                bool
-	strikeStart, strikeEnd int
+	x, y, strikeStart, strikeEnd int
+	text                         string
+	color                        timetableColor
+	noColor                      bool
 }
 
 type timetableView struct {
@@ -99,13 +96,12 @@ type timetableView struct {
 	spans                                 []timetableSpan
 	selected, offset, detailOffset, total int
 	width, height                         int
-	detail                                bool
+	loading, detail                       bool
 	popup                                 windows.SmallRect
 	load                                  func(context.Context, time.Time, time.Time) ([]librus.PlanDay, error)
 	ctx                                   context.Context
 	results                               chan timetableLoadResult
 	cancel                                context.CancelFunc
-	loading                               bool
 	loadError                             string
 }
 
@@ -114,17 +110,13 @@ type timetableLoadResult struct {
 	err  error
 }
 
-// shiftedDays returns the current view dates moved by weeks whole weeks;
-// the single place week-paging (E/W) date arithmetic lives.
-func (v *timetableView) shiftedDays(weeks int) (first, last time.Time) {
-	return v.days[0].Date.AddDate(0, 0, 7*weeks), v.days[len(v.days)-1].Date.AddDate(0, 0, 7*weeks)
-}
-
 func (v *timetableView) startLoad(weeks int) bool {
 	if v.loading || v.load == nil || len(v.days) == 0 {
 		return false
 	}
-	first, last := v.shiftedDays(weeks)
+	// whole weeks from the current view dates; week paging is the only caller.
+	first := v.days[0].Date.AddDate(0, 0, 7*weeks)
+	last := v.days[len(v.days)-1].Date.AddDate(0, 0, 7*weeks)
 	requestCtx, cancel := context.WithCancel(v.ctx)
 	v.cancel, v.loading, v.loadError = cancel, true, ""
 	go func() {
@@ -145,10 +137,7 @@ func (v *timetableView) applyLoad() bool {
 	select {
 	case result := <-v.results:
 		v.loading = false
-		if v.cancel != nil {
-			v.cancel()
-			v.cancel = nil
-		}
+		v.cancelLoad()
 		if result.err != nil {
 			if errors.Is(result.err, context.Canceled) {
 				return true
@@ -161,8 +150,7 @@ func (v *timetableView) applyLoad() bool {
 			return true
 		}
 		v.days = result.days
-		v.blocks, v.cards, v.spans = nil, nil, nil
-		v.colors = nil
+		v.blocks, v.cards, v.spans, v.colors = nil, nil, nil, nil
 		v.selected, v.offset, v.detailOffset, v.total = 0, 0, 0, 0
 		v.detail, v.popup = false, windows.SmallRect{}
 		v.width, v.height = 0, 0

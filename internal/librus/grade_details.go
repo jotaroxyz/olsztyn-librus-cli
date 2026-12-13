@@ -37,17 +37,9 @@ func (c *Client) GradeDetails(ctx context.Context, book GradeBook, id FlexID) (G
 	}
 	var detailErr error
 	if teacherID := grade.AddedBy.Id; teacherID != "" {
-		user, err := apiGradeDetail(c, ctx, "Users", "User", teacherID, func(user gradeUser) bool {
-			return (user.Id == "" || user.Id == teacherID) && (user.FirstName != nil || user.LastName != nil)
-		})
+		teacher, err := c.userName(ctx, teacherID)
 		if err == nil {
-			var names []string
-			for _, name := range []*string{user.FirstName, user.LastName} {
-				if name != nil && strings.TrimSpace(*name) != "" {
-					names = append(names, strings.TrimSpace(*name))
-				}
-			}
-			details.Teacher = strings.Join(names, " ")
+			details.Teacher = teacher
 		}
 		detailErr = err
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -75,6 +67,23 @@ func (c *Client) GradeDetails(ctx context.Context, book GradeBook, id FlexID) (G
 		}
 	}
 	return details, detailErr
+}
+
+// userName resolves the first and last name fields the Users endpoint fills.
+func (c *Client) userName(ctx context.Context, id FlexID) (string, error) {
+	user, err := apiGradeDetail(c, ctx, "Users", "User", id, func(user gradeUser) bool {
+		return (user.Id == "" || user.Id == id) && (user.FirstName != nil || user.LastName != nil)
+	})
+	if err != nil {
+		return "", err
+	}
+	var names []string
+	for _, name := range []*string{user.FirstName, user.LastName} {
+		if name != nil && strings.TrimSpace(*name) != "" {
+			names = append(names, strings.TrimSpace(*name))
+		}
+	}
+	return strings.Join(names, " "), nil
 }
 
 func apiGradeDetail[T any](c *Client, ctx context.Context, resource, key string, id FlexID, valid func(T) bool) (T, error) {

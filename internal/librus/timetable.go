@@ -39,9 +39,7 @@ type planEntry struct {
 // Schedule projects the supplied local date or its Monday–Sunday week.
 func (c *Client) Schedule(ctx context.Context, day time.Time, oneDay bool) ([]PlanDay, error) {
 	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, day.Location())
-	offset := (int(day.Weekday()) + 6) % 7
-	monday := day.AddDate(0, 0, -offset)
-	first, count := monday, 7
+	first, count := day.AddDate(0, 0, -((int(day.Weekday())+6)%7)), 7
 	if oneDay {
 		first, count = day, 1
 	}
@@ -80,9 +78,6 @@ func (c *Client) scheduleDays(ctx context.Context, first time.Time, count int) (
 			daysByKey, err := decodeTimetableDays(body)
 			if err != nil {
 				return nil, err
-			}
-			if daysByKey == nil {
-				return nil, errMissingTimetable
 			}
 			byDay := make([][][]*planEntry, end-start)
 			for i, plan := range days[start:end] {
@@ -134,20 +129,9 @@ func (c *Client) scheduleDays(ctx context.Context, first time.Time, count int) (
 				teacherID := entry.Teacher.Id
 				teacher, cached := teachers[teacherID]
 				if teacherID != "" && !cached {
-					user, err := apiGradeDetail(c, ctx, "Users", "User", teacherID, func(user gradeUser) bool {
-						return (user.Id == "" || user.Id == teacherID) && (user.FirstName != nil || user.LastName != nil)
-					})
+					teacher, err = c.userName(ctx, teacherID)
 					if fatal := enrichmentError(ctx, err); fatal != nil {
 						return nil, fatal
-					}
-					if err == nil {
-						var parts []string
-						for _, name := range []*string{user.FirstName, user.LastName} {
-							if name != nil && strings.TrimSpace(*name) != "" {
-								parts = append(parts, strings.TrimSpace(*name))
-							}
-						}
-						teacher = strings.Join(parts, " ")
 					}
 					teachers[teacherID] = teacher
 				}

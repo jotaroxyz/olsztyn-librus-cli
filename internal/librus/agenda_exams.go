@@ -17,10 +17,27 @@ type Exam struct {
 }
 
 type homeWorkEvent struct {
+	Id       FlexID
 	Content  string
 	Date     string
 	Category ID
+	Subject  ID
 	TimeFrom string
+}
+
+// retainEvents keeps the events with a parseable date accepted by keep and
+// reports whether any retained event names a category.
+func retainEvents(events []homeWorkEvent, keep func(homeWorkEvent) bool) ([]homeWorkEvent, bool) {
+	retained := events[:0]
+	needCategories := false
+	for _, event := range events {
+		if _, ok := parseDate(event.Date); !ok || !keep(event) {
+			continue
+		}
+		retained = append(retained, event)
+		needCategories = needCategories || strings.TrimSpace(string(event.Category.Id)) != ""
+	}
+	return retained, needCategories
 }
 
 // matches known headings, not the meaning of arbitrary text.
@@ -64,15 +81,7 @@ func (c *Client) Exams(ctx context.Context, day time.Time) ([]Exam, error) {
 	}
 
 	today := day.Format(dateLayout)
-	upcoming := events[:0]
-	needCategories := false
-	for _, event := range events {
-		if _, ok := parseDate(event.Date); !ok || event.Date < today {
-			continue
-		}
-		upcoming = append(upcoming, event)
-		needCategories = needCategories || strings.TrimSpace(string(event.Category.Id)) != ""
-	}
+	upcoming, needCategories := retainEvents(events, func(event homeWorkEvent) bool { return event.Date >= today })
 
 	names := map[FlexID]string{}
 	if needCategories {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"librus/internal/session"
@@ -99,11 +100,13 @@ func TestTimetablesShapes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := timetable["Monday"][0].Subject.Name; got != "Biologia" {
-		t.Fatalf("Monday subject = %q", got)
+	var names []string
+	for _, entry := range timetable {
+		names = append(names, entry.Subject.Name)
 	}
-	if got := timetable["Tuesday"][0].Subject.Name; got != "Fizyka" {
-		t.Fatalf("Tuesday subject = %q", got)
+	slices.Sort(names)
+	if want := []string{"Biologia", "Fizyka"}; !slices.Equal(names, want) {
+		t.Fatalf("day subjects = %q, want %q", names, want)
 	}
 }
 

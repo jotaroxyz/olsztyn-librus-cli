@@ -9,12 +9,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"librus/internal/librus"
 	"librus/internal/render"
-	"librus/internal/session"
 )
 
 func runLogin(cmd commandDescriptor, ctx context.Context, deps Deps, args []string, out, errOut io.Writer) int {
@@ -26,10 +26,10 @@ func runLogin(cmd commandDescriptor, ctx context.Context, deps Deps, args []stri
 	}
 	fmt.Fprintln(errOut, "Otwieram okno logowania... Zaloguj się, aplikacja wykryje sesję automatycznie.")
 	state, err := deps.Login(ctx)
+	if errors.Is(err, context.Canceled) {
+		return ExitInterrupted
+	}
 	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			return ExitInterrupted
-		}
 		fmt.Fprintln(errOut, "Błąd:", err)
 		return 1
 	}
@@ -40,15 +40,9 @@ func runLogin(cmd commandDescriptor, ctx context.Context, deps Deps, args []stri
 	candidate := state.Credentials
 	state.Credentials = nil
 	available := candidate != nil && candidate.Username != "" && candidate.Password != ""
-	if available {
-		input := deps.Stdin
-		if input == nil {
-			input = os.Stdin
-		}
-		if confirm(ctx, input, errOut, "Zapisać login i hasło, aby automatycznie logować się po wygaśnięciu sesji? [t/N] ", "t", "tak") {
-			copy := *candidate
-			state.Credentials = &copy
-		}
+	if available && confirm(ctx, deps.stdin(), errOut, "Zapisać login i hasło, aby automatycznie logować się po wygaśnięciu sesji? [t/N] ", "t", "tak") {
+		remembered := *candidate
+		state.Credentials = &remembered
 	}
 	if ctx.Err() != nil {
 		state.Credentials = nil
@@ -65,39 +59,30 @@ func runLogin(cmd commandDescriptor, ctx context.Context, deps Deps, args []stri
 	return 0
 }
 
-// prompts keep their historical streams: login asks on errOut, uninstall on
-// out; confirm writes the prompt to the writer the caller passes and reads
-// one line. ctx != nil reads cancellably (login); ctx == nil reads
-// synchronously (uninstall), as before.
+// confirm writes prompt to promptTo and reports whether one line read from
+// input is in accepted. prompts keep their historical streams: login asks on
+// errOut, uninstall on out. a nil ctx reads synchronously; a non-nil ctx stops
+// waiting on cancellation and leaves the blocked read behind.
 func confirm(ctx context.Context, input io.Reader, promptTo io.Writer, prompt string, accepted ...string) bool {
 	fmt.Fprint(promptTo, prompt)
-	acceptedValue := func(value string) bool {
-		for _, candidate := range accepted {
-			if value == candidate {
-				return true
-			}
-		}
-		return false
-	}
 	if ctx == nil {
-		answer, _ := bufio.NewReader(input).ReadString('\n')
-		return acceptedValue(strings.ToLower(strings.TrimSpace(answer)))
+		ctx = context.Background()
 	}
-	answer := make(chan bool, 1)
+	answer := make(chan string, 1)
 	go func() {
 		scanner := bufio.NewScanner(input)
 		scanner.Buffer(make([]byte, 256), 1024)
-		yes := false
+		value := ""
 		if scanner.Scan() {
-			yes = scanner.Err() == nil && acceptedValue(strings.ToLower(strings.TrimSpace(scanner.Text())))
+			value = strings.ToLower(strings.TrimSpace(scanner.Text()))
 		}
-		answer <- yes
+		answer <- value
 	}()
 	select {
 	case <-ctx.Done():
 		return false
-	case yes := <-answer:
-		return ctx.Err() == nil && yes
+	case value := <-answer:
+		return ctx.Err() == nil && slices.Contains(accepted, value)
 	}
 }
 
@@ -124,16 +109,32 @@ func runFrekwencja(cmd commandDescriptor, ctx context.Context, deps Deps, args [
 		return code
 	}
 
-	f, err := parseFilter(*monthArg, *semesterArg)
-	if err != nil {
-		return fail(errOut, err.Error(), cmd.usage)
+	if *monthArg != "" && *semesterArg != "" {
+		return fail(errOut, "--m i --semestr wykluczają się.", cmd.usage)
 	}
+	var f filter
+	if *monthArg != "" {
+		month, err := librus.ParseMonth(*monthArg)
+		if err != nil {
+			return fail(errOut, err.Error(), cmd.usage)
+		}
+		f.month, f.scope = month, librus.MonthNamePL(month)
+	}
+	if *semesterArg != "" {
+		semester, err := librus.ParseSemester(*semesterArg)
+		if err != nil {
+			return fail(errOut, err.Error(), cmd.usage)
+		}
+		f.semester, f.scope = semester, librus.SemesterLabel(semester)
+	}
+
 	client, code := authClient(ctx, deps, errOut)
 	if code != 0 {
 		return code
 	}
 	var year *librus.SchoolYear
 	if f.month != 0 || f.semester != 0 {
+		var err error
 		year, err = client.SchoolYear(ctx)
 		if err != nil {
 			return reportError(errOut, err)
@@ -167,7 +168,6 @@ func runFrekwencja(cmd commandDescriptor, ctx context.Context, deps Deps, args [
 	if err != nil {
 		return reportError(errOut, err)
 	}
-
 	return reportRenderError(errOut, render.Attendance(out, report, f.scope, colorEnabled(out)))
 }
 
@@ -209,15 +209,9 @@ func runUninstall(cmd commandDescriptor, ctx context.Context, deps Deps, args []
 		return code
 	}
 
-	if !*yes {
-		input := deps.Stdin
-		if input == nil {
-			input = os.Stdin
-		}
-		if !confirm(nil, input, out, "To usunie program librus i wszystkie jego dane (sesję). Kontynuować? [t/N] ", "t", "tak", "y", "yes") {
-			fmt.Fprintln(out, "Anulowano.")
-			return 0
-		}
+	if !*yes && !confirm(nil, deps.stdin(), out, "To usunie program librus i wszystkie jego dane (sesję). Kontynuować? [t/N] ", "t", "tak", "y", "yes") {
+		fmt.Fprintln(out, "Anulowano.")
+		return 0
 	}
 
 	if deps.Uninstall == nil {
@@ -240,43 +234,6 @@ type filter struct {
 	month    time.Month
 	semester int
 	scope    string
-}
-
-// parseFilter resolves --m/--semestr, which are mutually exclusive.
-func parseFilter(monthArg, semesterArg string) (filter, error) {
-	if monthArg != "" && semesterArg != "" {
-		return filter{}, errors.New("--m i --semestr wykluczają się.")
-	}
-	var f filter
-	if monthArg != "" {
-		month, err := librus.ParseMonth(monthArg)
-		if err != nil {
-			return filter{}, err
-		}
-		f.month = month
-		f.scope = librus.MonthNamePL(month)
-	}
-	if semesterArg != "" {
-		semester, err := librus.ParseSemester(semesterArg)
-		if err != nil {
-			return filter{}, err
-		}
-		f.semester = semester
-		f.scope = librus.SemesterLabel(semester)
-	}
-	return f, nil
-}
-
-// loadSession returns the saved session or a typed session error.
-func loadSession(deps Deps) (*session.State, error) {
-	state, err := deps.Store.Load()
-	if err != nil {
-		return nil, err
-	}
-	if !state.Usable() {
-		return nil, session.ErrNoSession
-	}
-	return state, nil
 }
 
 // colorEnabled reports whether w is a terminal that should get ANSI colours.

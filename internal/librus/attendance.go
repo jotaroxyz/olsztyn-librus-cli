@@ -58,39 +58,22 @@ const (
 	kindExempt
 )
 
-// kindOf maps the Librus attendance type id to a counter.
-// 100 presence, 2 late, 3 excused (U), 1 absent (NU), 4 exempt (ZW).
-func kindOf(typeID string) entryKind {
-	switch typeID {
-	case "100":
-		return kindPresent
-	case "2":
-		return kindLate
-	case "3":
-		return kindExcused
-	case "1":
-		return kindAbsent
-	case "4":
-		return kindExempt
-	}
-	return kindUnknown
+// attendanceType maps the Librus attendance type id to a counter: 100
+// presence, 2 late, 3 excused (U), 1 absent (NU), 4 exempt (ZW). An unmapped
+// id is unknown.
+var attendanceType = map[string]entryKind{
+	"100": kindPresent,
+	"2":   kindLate,
+	"3":   kindExcused,
+	"1":   kindAbsent,
+	"4":   kindExempt,
 }
 
+// counters are the Row fields in entryKind order, so add indexes them without
+// a switch.
 func (r *Row) add(kind entryKind) {
-	switch kind {
-	case kindPresent:
-		r.Present++
-	case kindLate:
-		r.Late++
-	case kindExcused:
-		r.Excused++
-	case kindAbsent:
-		r.Absent++
-	case kindExempt:
-		r.Exempt++
-	default:
-		r.Unknown++
-	}
+	counters := [...]*int{&r.Unknown, &r.Present, &r.Late, &r.Excused, &r.Absent, &r.Exempt}
+	*counters[kind]++
 }
 
 // PercentTenths returns the attendance percentage in tenths of a percent,
@@ -161,7 +144,7 @@ func aggregate(records []Attendance, names map[FlexID]string) ([]Row, Row, []War
 			row = &Row{Name: name}
 			rows[name] = row
 		}
-		kind := kindOf(string(record.Type.Id))
+		kind := attendanceType[string(record.Type.Id)]
 		if ambiguous[key] {
 			kind = kindUnknown
 		} else if kind == kindUnknown {
@@ -171,16 +154,15 @@ func aggregate(records []Attendance, names map[FlexID]string) ([]Row, Row, []War
 		total.add(kind)
 	}
 
-	warnings := []Warning{}
-	if n := len(records) - len(unique) - len(ambiguous); n > 0 {
-		warnings = append(warnings, Warning{Kind: WarnDuplicateRecords, Count: n})
+	var warnings []Warning
+	warn := func(kind WarningKind, count int) {
+		if count > 0 {
+			warnings = append(warnings, Warning{Kind: kind, Count: count})
+		}
 	}
-	if len(ambiguous) > 0 {
-		warnings = append(warnings, Warning{Kind: WarnConflictingRecords, Count: len(ambiguous)})
-	}
-	if unknownTypes > 0 {
-		warnings = append(warnings, Warning{Kind: WarnUnknownTypes, Count: unknownTypes})
-	}
+	warn(WarnDuplicateRecords, len(records)-len(unique)-len(ambiguous))
+	warn(WarnConflictingRecords, len(ambiguous))
+	warn(WarnUnknownTypes, unknownTypes)
 	if unresolved {
 		warnings = append(warnings, Warning{Kind: WarnUnresolvedNames})
 	}
@@ -200,14 +182,13 @@ func aggregate(records []Attendance, names map[FlexID]string) ([]Row, Row, []War
 func dateRange(records []Attendance) (string, string) {
 	first, last := "", ""
 	for _, record := range records {
-		if _, ok := parseDate(record.Date); !ok {
-			continue
-		}
-		if first == "" || record.Date < first {
-			first = record.Date
-		}
-		if record.Date > last {
-			last = record.Date
+		if _, ok := parseDate(record.Date); ok {
+			if first == "" || record.Date < first {
+				first = record.Date
+			}
+			if record.Date > last {
+				last = record.Date
+			}
 		}
 	}
 	return first, last

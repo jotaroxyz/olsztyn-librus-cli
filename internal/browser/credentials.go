@@ -107,16 +107,14 @@ func (c *credentialCapture) event(event any) {
 		if event.FrameID != c.frame || event.Type != network.ResourceTypeDocument || event.Request == nil {
 			return
 		}
-		if event.RedirectResponse != nil && event.RequestID == c.request {
-			if trustedLoginURL(event.RedirectResponse.URL) {
-				status := event.RedirectResponse.Status
-				if (status != 302 && status != 303) || !loginContinuation(event.Request.URL) {
-					c.clear(true)
-					return
-				}
-				c.redirected = true
-				c.revision++
+		if event.RedirectResponse != nil && event.RequestID == c.request && trustedLoginURL(event.RedirectResponse.URL) {
+			status := event.RedirectResponse.Status
+			if (status != 302 && status != 303) || !loginContinuation(event.Request.URL) {
+				c.clear(true)
+				return
 			}
+			c.redirected = true
+			c.revision++
 		}
 		if event.Request.Method == "POST" && trustedLoginURL(event.Request.URL) {
 			c.clear(false)
@@ -181,10 +179,8 @@ func (c *credentialCapture) validated(revision uint64) (*session.Credentials, bo
 var errUnsafeCredentials = errors.New("nie można bezpiecznie użyć zapisanych danych logowania; uruchom librus login")
 
 func trustedLoginFrame(frame *cdp.Frame) bool {
-	if frame == nil || frame.ParentID != "" || !trustedLoginURL(frame.URL) {
-		return false
-	}
-	return frame.SecurityOrigin == "https://"+loginHost || frame.SecurityOrigin == "https://"+loginHost+":443"
+	return frame != nil && frame.ParentID == "" && trustedLoginURL(frame.URL) &&
+		(frame.SecurityOrigin == "https://"+loginHost || frame.SecurityOrigin == "https://"+loginHost+":443")
 }
 
 // a unique context binds the evaluation to this document even across process changes.

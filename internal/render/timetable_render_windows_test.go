@@ -16,6 +16,12 @@ import (
 	"librus/internal/librus"
 )
 
+// timetableLines is the single-lesson entry point the layout uses; it stays
+// here because only these tests exercise it directly.
+func timetableLines(lesson librus.PlanLesson, width int) []timetableLine {
+	return timetableLinesForSubject(timetableDisplayLesson{lesson: lesson}, width, timetableSubjectLabels([]string{lesson.Subject}), false)
+}
+
 func TestTimetableWrapAndPartialMetadata(t *testing.T) {
 	for _, tt := range []struct {
 		text  string
