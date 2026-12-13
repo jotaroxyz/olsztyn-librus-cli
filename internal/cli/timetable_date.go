@@ -9,6 +9,13 @@ import (
 	"time"
 )
 
+// parseTimetableDateRange accepts one date, or two dates joined by '-'
+// (spaces around '-' allowed). a date is YYYY-MM-DD, or day/month/year
+// with '/', '.' or '-' as one repeated separator, 1-2 digit day and
+// month, and a 2-digit (2000+) or 4-digit year; the numeric form is read
+// day-first, then month-first if that date does not exist. a range needs
+// exactly one '-' split where both sides parse, with
+// first <= last <= first+4 days (at most 5 calendar days).
 func parseTimetableDateRange(value string, location *time.Location) (time.Time, time.Time, error) {
 	value = strings.TrimSpace(value)
 	if date, ok := parseTimetableDate(value, location); ok {

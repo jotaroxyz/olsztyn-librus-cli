@@ -7,82 +7,31 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"io"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf16"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 
 	"librus/internal/librus"
 )
 
-var (
-	gradesKernel32       = windows.NewLazySystemDLL("kernel32.dll")
-	createGradesBuffer   = gradesKernel32.NewProc("CreateConsoleScreenBuffer")
-	activateGradesBuffer = gradesKernel32.NewProc("SetConsoleActiveScreenBuffer")
-	writeGradesBuffer    = gradesKernel32.NewProc("WriteConsoleOutputW")
-	readGradesInput      = gradesKernel32.NewProc("ReadConsoleInputW")
-	setGradesCursor      = gradesKernel32.NewProc("SetConsoleCursorInfo")
-)
-
-// InteractiveGrades requires console input and output; pipes keep the plain report.
-func InteractiveGrades(in io.Reader, out io.Writer) bool {
-	input, inputOK := in.(*os.File)
-	output, outputOK := out.(*os.File)
-	if !inputOK || !outputOK || input == nil || output == nil || os.Getenv("TERM") == "dumb" {
-		return false
-	}
-	var mode uint32
-	var info windows.ConsoleScreenBufferInfo
-	return windows.GetConsoleMode(windows.Handle(input.Fd()), &mode) == nil &&
-		windows.GetConsoleMode(windows.Handle(output.Fd()), &mode) == nil &&
-		windows.GetConsoleScreenBufferInfo(windows.Handle(output.Fd()), &info) == nil
-}
-
 // GradesView leaves the plain Grades contract intact and restores the caller's console.
 func GradesView(ctx context.Context, in io.Reader, out io.Writer, rows []librus.GradeRow, averages []librus.SubjectAverage, averagesAvailable bool, loadDetails func(context.Context, librus.FlexID) (librus.GradeDetails, error)) (err error) {
-	if !InteractiveGrades(in, out) {
+	if !Interactive(in, out) {
 		return Grades(out, rows)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	input := windows.Handle(in.(*os.File).Fd())
-	original := windows.Handle(out.(*os.File).Fd())
-	var inputMode uint32
-	if err := windows.GetConsoleMode(input, &inputMode); err != nil {
+	screen, err := openConsoleScreen(in, out, false)
+	if err != nil {
 		return err
 	}
-	handle, _, callErr := createGradesBuffer.Call(windows.GENERIC_READ|windows.GENERIC_WRITE,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, 0, 1, 0)
-	if windows.Handle(handle) == windows.InvalidHandle {
-		return fmt.Errorf("CreateConsoleScreenBuffer: %w", callErr)
-	}
-	screen := windows.Handle(handle)
-	defer func() { err = errors.Join(err, windows.CloseHandle(screen)) }()
-	cursor := struct {
-		Size    uint32
-		Visible int32
-	}{Size: 25}
-	if err := gradesConsoleCall(setGradesCursor, handle, uintptr(unsafe.Pointer(&cursor))); err != nil {
-		return err
-	}
-	mode := (inputMode | windows.ENABLE_WINDOW_INPUT | windows.ENABLE_EXTENDED_FLAGS | windows.ENABLE_PROCESSED_INPUT) &^
-		(windows.ENABLE_QUICK_EDIT_MODE | windows.ENABLE_LINE_INPUT | windows.ENABLE_ECHO_INPUT | windows.ENABLE_VIRTUAL_TERMINAL_INPUT)
-	if err := windows.SetConsoleMode(input, mode); err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, windows.SetConsoleMode(input, inputMode)) }()
-	if err := gradesConsoleCall(activateGradesBuffer, handle); err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, gradesConsoleCall(activateGradesBuffer, uintptr(original))) }()
+	defer func() { err = errors.Join(err, screen.close()) }()
 
 	view := newGradesView(rows, averages, averagesAvailable)
 	results := make(chan gradeDetailsResult, 1)
@@ -92,110 +41,58 @@ func GradesView(ctx context.Context, in io.Reader, out io.Writer, rows []librus.
 			active.cancel()
 		}
 	}()
-	var previous windows.SmallRect
-	dirty := true
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		select {
-		case result := <-results:
-			if active != nil && active.grade == result.grade {
-				active.cancel()
-				active = nil
-			}
-			if !errors.Is(result.err, context.Canceled) {
-				view.loaded[result.grade] = result
-			}
-			dirty = true
-		default:
-		}
-		if view.detail && active == nil {
-			grade := view.boxes[view.selected].grade
-			if _, ok := view.loaded[grade]; !ok {
-				if loadDetails == nil {
-					view.loaded[grade] = gradeDetailsResult{}
-				} else {
-					requestCtx, cancel := context.WithCancel(ctx)
-					active = &gradeDetailsLoader{grade: grade, cancel: cancel}
-					go func(id librus.FlexID) {
-						details, err := loadDetails(requestCtx, id)
-						results <- gradeDetailsResult{grade: grade, details: details, err: err}
-					}(view.rows[grade].ID)
+	return screen.run(ctx, consoleHooks{
+		poll: func() bool {
+			dirty := false
+			select {
+			case result := <-results:
+				if active != nil && active.grade == result.grade {
+					active.cancel()
+					active = nil
+				}
+				if !errors.Is(result.err, context.Canceled) {
+					view.loaded[result.grade] = result
 				}
 				dirty = true
+			default:
 			}
-		}
-		var info windows.ConsoleScreenBufferInfo
-		if err := windows.GetConsoleScreenBufferInfo(screen, &info); err != nil {
-			return err
-		}
-		width := int(info.Window.Right-info.Window.Left) + 1
-		height := int(info.Window.Bottom-info.Window.Top) + 1
-		if width <= 0 || height <= 0 {
-			return fmt.Errorf("nieprawidłowy rozmiar terminala")
-		}
-		if info.Window != previous {
+			if view.detail && active == nil {
+				grade := view.boxes[view.selected].grade
+				if _, ok := view.loaded[grade]; !ok {
+					if loadDetails == nil {
+						view.loaded[grade] = gradeDetailsResult{}
+					} else {
+						requestCtx, cancel := context.WithCancel(ctx)
+						active = &gradeDetailsLoader{grade: grade, cancel: cancel}
+						go func(id librus.FlexID) {
+							details, err := loadDetails(requestCtx, id)
+							results <- gradeDetailsResult{grade: grade, details: details, err: err}
+						}(view.rows[grade].ID)
+					}
+					dirty = true
+				}
+			}
+			return dirty
+		},
+		resize: func(width, height int) {
 			view.layout(width)
 			if !view.detail {
 				view.reveal(height - 9)
 			}
-			previous, dirty = info.Window, true
-		}
-		if dirty {
-			frame := view.draw(width, height)
-			region := info.Window
-			size := uintptr(uint16(width)) | uintptr(uint16(height))<<16
-			if err := gradesConsoleCall(writeGradesBuffer, handle, uintptr(unsafe.Pointer(&frame.cells[0])),
-				size, 0, uintptr(unsafe.Pointer(&region))); err != nil {
-				return err
-			}
-			dirty = false
-		}
-		status, err := windows.WaitForSingleObject(input, 100)
-		if err != nil {
-			return err
-		}
-		if status == uint32(windows.WAIT_TIMEOUT) {
-			continue
-		}
-		if status != windows.WAIT_OBJECT_0 {
-			return fmt.Errorf("nie można odczytać zdarzeń terminala (kod %d)", status)
-		}
-		var event gradesInput
-		var count uint32
-		if err := gradesConsoleCall(readGradesInput, uintptr(input), uintptr(unsafe.Pointer(&event)),
-			1, uintptr(unsafe.Pointer(&count))); err != nil {
-			return err
-		}
-		if count != 0 {
+		},
+		draw: view.draw,
+		handle: func(event consoleInput, width, height int) (bool, bool) {
 			wasDetail, wasSelected := view.detail, view.selected
 			quit, changed := view.handle(event, width, height)
 			if quit {
-				return nil
+				return true, false
 			}
 			if active != nil && (!view.detail || len(view.boxes) == 0 || active.grade != view.boxes[view.selected].grade) {
 				active.cancel()
 			}
-			dirty = dirty || changed || wasDetail != view.detail || wasSelected != view.selected
-		}
-	}
-}
-
-//go:uintptrescapes
-func gradesConsoleCall(proc *windows.LazyProc, args ...uintptr) error {
-	ok, _, err := proc.Call(args...)
-	if ok == 0 {
-		return fmt.Errorf("%s: %w", proc.Name, err)
-	}
-	return nil
-}
-
-// INPUT_RECORD contains a DWORD-aligned, 16-byte event union.
-type gradesInput struct {
-	kind uint16
-	_    uint16
-	data [16]byte
+			return false, changed || wasDetail != view.detail || wasSelected != view.selected
+		},
+	})
 }
 
 type gradesSubject struct {
@@ -253,7 +150,7 @@ func newGradesView(rows []librus.GradeRow, averages []librus.SubjectAverage, ava
 		}
 	}
 	slices.SortFunc(view.subjects, func(a, b gradesSubject) int {
-		if n := cmp.Compare(a.name, b.name); n != 0 {
+		if n := librus.ComparePL(a.name, b.name); n != 0 {
 			return n
 		}
 		return cmp.Compare(a.id, b.id)
@@ -386,7 +283,7 @@ func (v *gradesView) details(width int) []string {
 	if !loaded {
 		texts = append(texts, "", "Pobieranie szczegółów…")
 	} else if errors.Is(result.err, librus.ErrUnauthorized) {
-		texts = append(texts, "", "Sesja wygasła. Uruchom librus login.")
+		texts = append(texts, "", SessionExpired)
 	} else if result.err != nil {
 		texts = append(texts, "", "Nie udało się pobrać wszystkich szczegółów: "+schoolText(result.err.Error()),
 			"Otwórz ocenę ponownie, aby spróbować jeszcze raz.")
@@ -407,7 +304,7 @@ func (v *gradesView) details(width int) []string {
 	return lines
 }
 
-func (v *gradesView) handle(event gradesInput, width, height int) (bool, bool) {
+func (v *gradesView) handle(event consoleInput, width, height int) (bool, bool) {
 	if event.kind != windows.KEY_EVENT || binary.LittleEndian.Uint32(event.data[:]) == 0 {
 		return false, false
 	}
@@ -450,41 +347,6 @@ func (v *gradesView) handle(event gradesInput, width, height int) (bool, bool) {
 	return false, true
 }
 
-type gradesChar struct {
-	char, attributes uint16
-}
-
-type gradesFrame struct {
-	width, height int
-	cells         []gradesChar
-}
-
-func (f gradesFrame) text(x, y int, text string, attributes uint16, limit int) {
-	if y < 0 || y >= f.height || x < 0 || x >= f.width || limit <= 0 {
-		return
-	}
-	chars := utf16.Encode([]rune(text))
-	limit = min(limit, f.width-x)
-	if len(chars) > limit {
-		end := limit - 1
-		if end > 0 && chars[end-1] >= 0xd800 && chars[end-1] <= 0xdbff {
-			end--
-		}
-		chars = append(chars[:end:end], '…')
-	}
-	for i, char := range chars {
-		f.cells[y*f.width+x+i] = gradesChar{char: char, attributes: attributes}
-	}
-}
-
-func (f gradesFrame) fill(x, y, width, height int, cell gradesChar) {
-	for row := max(0, y); row < min(f.height, y+height); row++ {
-		for column := max(0, x); column < min(f.width, x+width); column++ {
-			f.cells[row*f.width+column] = cell
-		}
-	}
-}
-
 func gradeCellColor(value string) uint16 {
 	switch strings.TrimSpace(value) {
 	case "0", "1", "1+", "1-", "2", "2+", "2-":
@@ -498,16 +360,12 @@ func gradeCellColor(value string) uint16 {
 	}
 }
 
-func (v *gradesView) draw(width, height int) gradesFrame {
-	frame := gradesFrame{width: width, height: height, cells: make([]gradesChar, width*height)}
+func (v *gradesView) draw(width, height int) consoleFrame {
+	frame := consoleFrame{width: width, height: height, cells: make([]consoleChar, width*height)}
 	for i := range frame.cells {
-		frame.cells[i] = gradesChar{char: ' ', attributes: 0x07}
+		frame.cells[i] = consoleChar{char: ' ', attributes: 0x07}
 	}
-	heading := uint16(0x0b)
-	_, noColor := os.LookupEnv("NO_COLOR")
-	if noColor {
-		heading = 0x0f
-	}
+	heading, noColor := headingAttr()
 	frame.text(1, 0, "Oceny", heading, width-14)
 	frame.text(max(0, width-12), 0, "[Q] Wyjdź", heading, 11)
 	if width < 64 || height < 12 {
@@ -613,26 +471,4 @@ func (v *gradesView) draw(width, height int) gradesFrame {
 		v.detailOffset, _ = frame.popup(header, v.details(min(width-4, 76)-4), v.detailOffset, heading)
 	}
 	return frame
-}
-
-func (frame gradesFrame) popup(header string, lines []string, offset int, heading uint16) (int, windows.SmallRect) {
-	popupWidth, popupHeight := min(frame.width-4, 76), frame.height-2
-	x, y := (frame.width-popupWidth)/2, 1
-	innerWidth, bodyRows := popupWidth-4, max(1, popupHeight-6)
-	offset = max(0, min(offset, len(lines)-bodyRows))
-	white := uint16(0x0f)
-	frame.fill(x+1, y+1, popupWidth-2, popupHeight-2, gradesChar{char: ' ', attributes: 0x07})
-	for row := 0; row < popupHeight; row++ {
-		frame.text(x, y+row, "│", white, 1)
-		frame.text(x+popupWidth-1, y+row, "│", white, 1)
-	}
-	frame.text(x, y, "┌"+strings.Repeat("─", popupWidth-2)+"┐", white, popupWidth)
-	frame.text(x, y+popupHeight-1, "└"+strings.Repeat("─", popupWidth-2)+"┘", white, popupWidth)
-	frame.text(x+2, y+1, header, heading, innerWidth)
-	frame.text(x, y+2, "├"+strings.Repeat("─", popupWidth-2)+"┤", white, popupWidth)
-	for i, line := range lines[offset:min(len(lines), offset+bodyRows)] {
-		frame.text(x+2, y+3+i, line, 0x07, innerWidth)
-	}
-	frame.text(x+2, y+popupHeight-2, "Esc: zamknij   ↑ ↓: przewiń   Q: wyjdź", heading, innerWidth)
-	return offset, windows.SmallRect{Left: int16(x), Top: int16(y), Right: int16(x + popupWidth - 1), Bottom: int16(y + popupHeight - 1)}
 }

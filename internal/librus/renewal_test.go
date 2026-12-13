@@ -15,7 +15,7 @@ import (
 	"librus/internal/session"
 )
 
-const expiredCode = "TokenIsExpired"
+const expiredCode = tokenExpiredCode
 
 func renewalClient(t *testing.T, handler http.HandlerFunc) *Client {
 	t.Helper()

@@ -3,11 +3,8 @@ package librus
 import (
 	"context"
 	"fmt"
-	"sort"
+	"slices"
 	"time"
-
-	"golang.org/x/text/collate"
-	"golang.org/x/text/language"
 )
 
 // DefaultDelay is the pause between timetable requests.
@@ -192,9 +189,8 @@ func aggregate(records []Attendance, names map[FlexID]string) ([]Row, Row, []War
 	for _, row := range rows {
 		list = append(list, *row)
 	}
-	collator := collate.New(language.Polish)
-	sort.Slice(list, func(i, j int) bool {
-		return collator.CompareString(list[i].Name, list[j].Name) < 0
+	slices.SortFunc(list, func(a, b Row) int {
+		return ComparePL(a.Name, b.Name)
 	})
 	return list, total, warnings
 }

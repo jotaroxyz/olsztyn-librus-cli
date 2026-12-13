@@ -31,8 +31,8 @@ func renderString(t *testing.T, report *librus.Report, color bool) string {
 func renderTitled(t *testing.T, report *librus.Report, title string, color bool) string {
 	t.Helper()
 	var buf bytes.Buffer
-	if err := Render(&buf, report, title, color); err != nil {
-		t.Fatalf("Render: %v", err)
+	if err := Attendance(&buf, report, title, color); err != nil {
+		t.Fatalf("Attendance: %v", err)
 	}
 	return buf.String()
 }

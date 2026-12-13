@@ -3,11 +3,8 @@ package librus
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 )
-
-var errMissingResourceList = errors.New("brak listy w odpowiedzi API")
 
 func apiList[T any](c *Client, ctx context.Context, resource, key string) ([]T, error) {
 	return getAPI(c, ctx, gatewayPrefix+resource, func(body []byte) ([]T, error) {

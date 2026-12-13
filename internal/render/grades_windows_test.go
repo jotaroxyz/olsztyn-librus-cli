@@ -15,8 +15,8 @@ import (
 	"librus/internal/librus"
 )
 
-func gradeKey(key uint16) gradesInput {
-	var event gradesInput
+func gradeKey(key uint16) consoleInput {
+	var event consoleInput
 	event.kind = windows.KEY_EVENT
 	binary.LittleEndian.PutUint32(event.data[:], 1)
 	binary.LittleEndian.PutUint16(event.data[6:], key)
@@ -49,11 +49,11 @@ func gradesForTest(values ...string) []librus.GradeRow {
 	return rows
 }
 
-func gradesGlyph(frame gradesFrame, x, y int) string {
+func gradesGlyph(frame consoleFrame, x, y int) string {
 	return string(utf16.Decode([]uint16{frame.cells[y*frame.width+x].char}))
 }
 
-func gradesLine(frame gradesFrame, y, x, width int) string {
+func gradesLine(frame consoleFrame, y, x, width int) string {
 	chars := make([]uint16, width)
 	for i := range chars {
 		chars[i] = frame.cells[y*frame.width+x+i].char
@@ -61,7 +61,7 @@ func gradesLine(frame gradesFrame, y, x, width int) string {
 	return string(utf16.Decode(chars))
 }
 
-func hasGradesGlyph(frame gradesFrame, glyph string) bool {
+func hasGradesGlyph(frame consoleFrame, glyph string) bool {
 	for _, cell := range frame.cells {
 		if string(utf16.Decode([]uint16{cell.char})) == glyph {
 			return true
@@ -70,7 +70,7 @@ func hasGradesGlyph(frame gradesFrame, glyph string) bool {
 	return false
 }
 
-func checkGradesTile(t *testing.T, frame gradesFrame, box gradeBox, offset int, value string, color uint16, selected bool) {
+func checkGradesTile(t *testing.T, frame consoleFrame, box gradeBox, offset int, value string, color uint16, selected bool) {
 	t.Helper()
 	want := []string{"      ", " " + value + " ", "      "}
 	if selected {
@@ -409,7 +409,7 @@ func TestGradesDetailModalScrollCloseAndMouseIgnored(t *testing.T) {
 		t.Fatalf("long details did not scroll: offset=%d", view.detailOffset)
 	}
 	selected := view.selected
-	mouse := gradesInput{kind: 2}
+	mouse := consoleInput{kind: 2}
 	quit, changed := view.handle(mouse, 80, 20)
 	if quit || changed || view.selected != selected || !view.detail {
 		t.Fatalf("mouse changed the view: quit=%v changed=%v selected=%d", quit, changed, view.selected)
@@ -430,7 +430,7 @@ func TestGradesDetailModalScrollCloseAndMouseIgnored(t *testing.T) {
 func TestGradesKeyboardOnlyAndEnter(t *testing.T) {
 	view := newGradesView(gradesForTest("2", "4"), nil, false)
 	view.layout(64)
-	if quit, changed := view.handle(gradesInput{kind: 2}, 64, 20); quit || changed || view.selected != 0 {
+	if quit, changed := view.handle(consoleInput{kind: 2}, 64, 20); quit || changed || view.selected != 0 {
 		t.Fatalf("mouse input changed selection: quit=%v changed=%v selected=%d", quit, changed, view.selected)
 	}
 	if quit, changed := view.handle(gradeKey(windows.VK_RETURN), 64, 20); quit || !changed || !view.detail {
@@ -443,8 +443,8 @@ func TestGradesKeyboardOnlyAndEnter(t *testing.T) {
 
 func TestGradesPopupPainterBoundsAndClamping(t *testing.T) {
 	for _, size := range [][2]int{{32, 14}, {80, 20}, {160, 24}} {
-		frame := gradesFrame{width: size[0], height: size[1], cells: make([]gradesChar, size[0]*size[1])}
-		background := gradesChar{char: 'X', attributes: 0x4f}
+		frame := consoleFrame{width: size[0], height: size[1], cells: make([]consoleChar, size[0]*size[1])}
+		background := consoleChar{char: 'X', attributes: 0x4f}
 		frame.fill(0, 0, frame.width, frame.height, background)
 		offset, rect := frame.popup("Szczegóły", []string{"Jedna linia"}, 100, 0x0b)
 		if offset != 0 || int(rect.Right-rect.Left+1) != min(size[0]-4, 76) || rect.Top != 1 || int(rect.Bottom) != size[1]-2 {

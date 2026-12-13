@@ -8,8 +8,6 @@ import (
 	"strings"
 )
 
-var errMissingGradeDetails = errors.New("brak szczegółów oceny")
-
 type GradeDetails struct {
 	Teacher  string
 	Comments []string
@@ -25,14 +23,15 @@ type gradeComment struct {
 	Text *string
 }
 
-// GradeDetails resolves only the references of a grade returned by Grades.
-// A partial result is retained when one of its lookups fails.
-func (c *Client) GradeDetails(ctx context.Context, id FlexID) (GradeDetails, error) {
+// GradeDetails resolves only the references of a grade in book, the
+// GradeBook returned by GradesBook. A partial result is retained when
+// one of its lookups fails.
+func (c *Client) GradeDetails(ctx context.Context, book GradeBook, id FlexID) (GradeDetails, error) {
 	var details GradeDetails
 	if err := ctx.Err(); err != nil {
 		return details, err
 	}
-	grade, ok := c.grades[id]
+	grade, ok := book.byID[id]
 	if !ok {
 		return details, errMissingGradeDetails
 	}

@@ -75,10 +75,26 @@ func TestParseMonth(t *testing.T) {
 }
 
 func TestMonthNames(t *testing.T) {
-	if got := MonthNamePL(time.November); got != "listopad" {
-		t.Errorf("MonthNamePL = %q", got)
+	want := [...]string{
+		time.January:   "styczeń",
+		time.February:  "luty",
+		time.March:     "marzec",
+		time.April:     "kwiecień",
+		time.May:       "maj",
+		time.June:      "czerwiec",
+		time.July:      "lipiec",
+		time.August:    "sierpień",
+		time.September: "wrzesień",
+		time.October:   "październik",
+		time.November:  "listopad",
+		time.December:  "grudzień",
 	}
-	if got := MonthNamePL(time.May); got != "maj" {
-		t.Errorf("MonthNamePL = %q", got)
+	for m := time.January; m <= time.December; m++ {
+		if got := MonthNamePL(m); got != want[m] {
+			t.Errorf("MonthNamePL(%v) = %q; want %q", m, got, want[m])
+		}
+	}
+	if got := MonthNamePL(time.Month(13)); got != "" {
+		t.Errorf("MonthNamePL(13) = %q; want empty", got)
 	}
 }

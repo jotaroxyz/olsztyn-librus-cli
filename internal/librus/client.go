@@ -34,15 +34,15 @@ const (
 
 	httpTimeout     = 30 * time.Second
 	maxResponseSize = 10 << 20
+
+	// tokenExpiredCode is the server code for an expired session token.
+	tokenExpiredCode = "TokenIsExpired"
 )
 
 var ErrUnauthorized = errors.New("sesja wygasła")
 
 // ErrNoAttendances means the server returned no attendance list.
 var ErrNoAttendances = errors.New("brak listy frekwencji")
-
-var errMissingCatalog = errors.New("brak listy w katalogu")
-var errMissingTimetable = errors.New("brak planu lekcji")
 
 type AuthError struct {
 	Code string
@@ -132,27 +132,101 @@ func (t *Timetable) UnmarshalJSON(b []byte) error {
 		*t = nil
 		return nil
 	}
-	out := make(Timetable, len(raw))
-	for key, value := range raw {
-		var matrix [][]Entry
-		if err := json.Unmarshal(value, &matrix); err == nil {
-			for _, slot := range matrix {
-				out[key] = append(out[key], slot...)
-			}
-			continue
-		}
-		var flat []Entry
-		if err := json.Unmarshal(value, &flat); err != nil {
-			return fmt.Errorf("Timetable[%s]: %w", key, err)
-		}
-		out[key] = flat
+	out, err := flattenTimetableDays(raw)
+	if err != nil {
+		return err
 	}
 	*t = out
 	return nil
 }
 
-type TimetablesResponse struct {
-	Timetable Timetable `json:"Timetable"`
+// decodeTimetableDays parses the Timetable envelope, returning nil when it is
+// missing or null.
+func decodeTimetableDays(body []byte) (map[string]json.RawMessage, error) {
+	var res struct{ Timetable map[string]json.RawMessage }
+	if err := json.Unmarshal(body, &res); err != nil {
+		return nil, fmt.Errorf("Timetable: %w", err)
+	}
+	return res.Timetable, nil
+}
+
+// decodeTimetableSlots is the single decoder for a timetable day value.
+// The API returns either slots ([][[]] recognised by trying [][]*T first)
+// or a flat []T, which is regrouped into slots of consecutive entries with
+// the same non-empty lesson number (lessonNo may be nil). A null day decodes
+// to nil slots.
+func decodeTimetableSlots[T any](raw json.RawMessage, lessonNo func(T) FlexID) ([][]*T, error) {
+	var matrix [][]*T
+	if err := json.Unmarshal(raw, &matrix); err == nil {
+		return matrix, nil
+	}
+	var flat []*T
+	if err := json.Unmarshal(raw, &flat); err != nil {
+		return nil, err
+	}
+	slots := make([][]*T, 0, len(flat))
+	var lastNo FlexID
+	for _, entry := range flat {
+		if entry == nil {
+			continue
+		}
+		no := FlexID("")
+		if lessonNo != nil {
+			no = lessonNo(*entry)
+		}
+		if no != "" && no == lastNo && len(slots) > 0 {
+			last := len(slots) - 1
+			slots[last] = append(slots[last], entry)
+		} else {
+			slots = append(slots, []*T{entry})
+		}
+		lastNo = no
+	}
+	return slots, nil
+}
+
+func flattenTimetableDays(days map[string]json.RawMessage) (Timetable, error) {
+	if days == nil {
+		return nil, nil
+	}
+	out := make(Timetable, len(days))
+	for key, value := range days {
+		slots, err := decodeTimetableSlots[Entry](value, nil)
+		if err != nil {
+			return nil, fmt.Errorf("Timetable[%s]: %w", key, err)
+		}
+		for _, slot := range slots {
+			for _, entry := range slot {
+				if entry == nil {
+					out[key] = append(out[key], Entry{})
+				} else {
+					out[key] = append(out[key], *entry)
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// RenewalPolicy selects the recovery behaviour of a Client. The zero value,
+// Response, blocks cross-origin redirects and performs no token renewal:
+// it is the login-polling client. Command allows one portal token renewal
+// and one reauthentication per client, consumed on first eligible use.
+type RenewalPolicy int
+
+const (
+	RenewalNone RenewalPolicy = iota
+	RenewalCommand
+)
+
+// renewalBudget is the mutable, in-client remainder of a RenewalPolicy.
+type renewalBudget struct {
+	portalRenewalLeft bool
+	reauthenticated   bool
+}
+
+func (b *renewalBudget) portalLeft(policy RenewalPolicy) bool {
+	return policy == RenewalCommand && b.portalRenewalLeft
 }
 
 type Client struct {
@@ -162,10 +236,9 @@ type Client struct {
 	HTTP           *http.Client
 	Reauthenticate func(context.Context) (*session.State, error)
 
-	command  bool
-	canRenew bool
-	renewed  *renewedSession
-	grades   map[FlexID]gradeRecord
+	Renewal      RenewalPolicy
+	renewalState renewalBudget
+	renewed      *renewedSession
 }
 
 type renewedSession struct {
@@ -191,8 +264,8 @@ func NewClient(state *session.State) *Client {
 // NewCommandClient allows one renewal attempt; login polling uses NewClient.
 func NewCommandClient(state *session.State) *Client {
 	c := NewClient(state)
-	c.command = true
-	c.canRenew = true
+	c.Renewal = RenewalCommand
+	c.renewalState.portalRenewalLeft = true
 	return c
 }
 
@@ -237,128 +310,183 @@ func (c *Client) Subjects(ctx context.Context) ([]Subject, error) {
 
 func (c *Client) Timetables(ctx context.Context, weekStart string) (Timetable, error) {
 	timetable, err := getAPI(c, ctx, timetablesPath+url.QueryEscape(weekStart), func(body []byte) (Timetable, error) {
-		var res TimetablesResponse
-		if err := json.Unmarshal(body, &res); err != nil {
-			return nil, fmt.Errorf("nieprawidłowa odpowiedź Timetables: %w", err)
+		days, err := decodeTimetableDays(body)
+		if err != nil {
+			return nil, err
 		}
-		if res.Timetable == nil {
+		if days == nil {
 			// a missing timetable must not validate a renewed session.
 			return nil, errMissingTimetable
 		}
-		return res.Timetable, nil
+		return flattenTimetableDays(days)
 	})
-	if err == errMissingTimetable {
+	if errors.Is(err, errMissingTimetable) {
 		return Timetable{}, nil
 	}
 	return timetable, err
 }
 
-// a successful decode after replay validates the replacement session.
+// fetchedResponse is one transport round trip: body only on success,
+// err otherwise (AuthError bodies are kept for expiry classification).
+type fetchedResponse struct {
+	body []byte
+	err  error
+}
+
+// fetch performs one request (transport only, no renewal or reauth). A
+// nil err return from the callbacks means the request completed; ctx.Err()
+// takes precedence. resp may be non-nil alongside err (ctx cancellation).
+func (c *Client) fetch(ctx context.Context, path string, direct bool) (fetchResult fetchedResponse, resp *http.Response, target *url.URL) {
+	resp, target, transportErr := c.send(ctx, path, direct)
+	fetchResult.err = transportErr
+	if transportErr != nil || resp == nil {
+		return fetchResult, resp, target
+	}
+	fetchResult.body, fetchResult.err = readResponse(resp, path)
+	return fetchResult, resp, target
+}
+
+// tryPortalRenewal attempts one portal token renewal and replays the failed
+// request. It consumes the portal budget even when renewal fails, so it is
+// never repeated. handled reports whether renewal ran (and therefore
+// whether canReauth still gates reauthentication), succeeded whether the
+// renewed session was adopted after a successful decode, and err carries
+// the replay failure when renewal ran but did not succeed.
+func tryPortalRenewal[T any](c *Client, ctx context.Context, path string, target *url.URL, decode func([]byte) (T, error)) (value T, succeeded bool, handled bool, canReauth bool, err error) {
+	var zero T
+	canReauth = true
+	if !c.renewalState.portalLeft(c.Renewal) {
+		return zero, false, false, canReauth, nil
+	}
+	old := c.savedOAuth(target.Hostname())
+	if old == "" {
+		return zero, false, false, canReauth, nil
+	}
+	c.renewalState.portalRenewalLeft = false
+	renewed := c.renew(ctx, target, old)
+	if renewed == nil || ctx.Err() != nil {
+		return zero, false, true, canReauth, nil
+	}
+	trial := *c
+	trial.renewed = renewed
+	fetched, _, _ := trial.fetch(ctx, path, true)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return zero, false, true, canReauth, ctxErr
+	}
+	canReauth = eligibleExpiry(fetched.body, fetched.err)
+	if fetched.err == nil {
+		value, fetched.err = decode(fetched.body)
+		if ctx.Err() == nil && fetched.err == nil {
+			c.renewed = renewed
+			return value, true, true, canReauth, nil
+		}
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return zero, false, true, canReauth, ctxErr
+	}
+	return zero, false, true, canReauth, fetched.err
+}
+
+// tryReauthentication performs at most one browser sign-in per client and
+// replays the failed request with the replacement session. The replacement
+// is adopted only after the replay decodes successfully. Calling it when
+// no callback is configured is a no-op.
+func tryReauthentication[T any](c *Client, ctx context.Context, path string, decode func([]byte) (T, error)) (value T, handled bool, err error) {
+	var zero T
+	if c.Reauthenticate == nil || c.renewalState.reauthenticated {
+		return zero, false, nil
+	}
+	reauthenticate := c.Reauthenticate
+	c.Reauthenticate = nil
+	c.renewalState.reauthenticated = true
+	state, reauthErr := reauthenticate(ctx)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return zero, true, ctxErr
+	}
+	if reauthErr != nil {
+		return zero, true, reauthErr
+	}
+	if !state.Usable() {
+		return zero, true, ErrUnauthorized
+	}
+	trial := *c
+	trial.Cookies, trial.UserAgent, trial.renewed = state.Cookies, state.UserAgent, nil
+	fetched, _, _ := trial.fetch(ctx, path, true)
+	var replay T
+	if fetched.err == nil {
+		replay, fetched.err = decode(fetched.body)
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return zero, true, ctxErr
+	}
+	if fetched.err != nil {
+		return zero, true, fetched.err
+	}
+	c.Cookies, c.UserAgent, c.renewed = trial.Cookies, trial.UserAgent, nil
+	return replay, true, nil
+}
+
+// getAPI is transport plus recovery: fetch, then on an eligible expiry try
+// portal renewal first, then at most one browser sign-in per client.
+// A successful decode after a replay validates the replacement session.
 func getAPI[T any](c *Client, ctx context.Context, path string, decode func([]byte) (T, error)) (T, error) {
 	var zero T
-	resp, target, err := c.send(ctx, path, false)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		if resp != nil {
-			resp.Body.Close()
-		}
-		return zero, ctxErr
-	}
-	if err != nil {
-		return zero, err
-	}
-	body, err := readResponse(resp, path)
+	fetched, resp, target := c.fetch(ctx, path, false)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return zero, ctxErr
 	}
-	if err == nil {
-		value, decodeErr := decode(body)
+	if fetched.err == nil {
+		value, decodeErr := decode(fetched.body)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return zero, ctxErr
 		}
 		return value, decodeErr
 	}
-	auth, expired := err.(*AuthError)
-	if !expired || (auth.Code != "TokenIsExpired" && auth.Code != "") ||
-		resp.Request == nil || !sameOrigin(target, resp.Request.URL) ||
+	auth, expired := fetched.err.(*AuthError)
+	if !expired || (auth.Code != tokenExpiredCode && auth.Code != "") ||
+		resp == nil || resp.Request == nil || target == nil || !sameOrigin(target, resp.Request.URL) ||
 		!strings.HasPrefix(resp.Request.URL.EscapedPath(), gatewayPrefix) || !strings.HasPrefix(target.EscapedPath(), gatewayPrefix) {
-		return zero, err
+		return zero, fetched.err
 	}
-	canReauthenticate := resp.Request.Response == nil && eligibleExpiry(body, err)
-	if c.canRenew && auth.Code == "TokenIsExpired" {
-		if old := c.savedOAuth(target.Hostname()); old != "" {
-			c.canRenew = false
-			if renewed := c.renew(ctx, target, old); renewed != nil && ctx.Err() == nil {
-				trial := *c
-				trial.renewed = renewed
-				body, retryErr := trial.get(ctx, path, true)
-				canReauthenticate = canReauthenticate && eligibleExpiry(body, retryErr)
-				if retryErr == nil {
-					var value T
-					value, retryErr = decode(body)
-					if ctx.Err() == nil && retryErr == nil {
-						c.renewed = renewed
-						return value, nil
-					}
-				}
-				if ctxErr := ctx.Err(); ctxErr != nil {
-					return zero, ctxErr
-				}
-				if c.Reauthenticate != nil && !canReauthenticate {
-					return zero, retryErr
-				}
+	canReauth := resp.Request.Response == nil && eligibleExpiry(fetched.body, fetched.err)
+	if auth.Code == tokenExpiredCode {
+		value, succeeded, handled, allowed, renewErr := tryPortalRenewal(c, ctx, path, target, decode)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return zero, ctxErr
+		}
+		if succeeded {
+			return value, nil
+		}
+		if handled {
+			canReauth = canReauth && allowed
+			if c.Reauthenticate != nil && !canReauth {
+				return zero, renewErr
 			}
 		}
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return zero, ctxErr
 	}
-	if !canReauthenticate || c.Reauthenticate == nil {
-		return zero, err
+	if !canReauth || c.Reauthenticate == nil {
+		return zero, fetched.err
 	}
-	reauthenticate := c.Reauthenticate
-	c.Reauthenticate = nil
-	state, reauthErr := reauthenticate(ctx)
+	value, handled, reauthErr := tryReauthentication(c, ctx, path, decode)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return zero, ctxErr
 	}
-	if reauthErr != nil {
-		return zero, reauthErr
+	if handled {
+		return value, reauthErr
 	}
-	if state == nil || len(state.Cookies) == 0 {
-		return zero, ErrUnauthorized
-	}
-	trial := *c
-	trial.Cookies, trial.UserAgent, trial.renewed = state.Cookies, state.UserAgent, nil
-	body, reauthErr = trial.get(ctx, path, true)
-	var value T
-	if reauthErr == nil {
-		value, reauthErr = decode(body)
-	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return zero, ctxErr
-	}
-	if reauthErr != nil {
-		return zero, reauthErr
-	}
-	c.Cookies, c.UserAgent, c.renewed = trial.Cookies, trial.UserAgent, nil
-	return value, nil
+	return zero, fetched.err
 }
 
 func eligibleExpiry(body []byte, err error) bool {
 	auth, ok := err.(*AuthError)
-	if !ok || (auth.Code != "TokenIsExpired" && auth.Code != "") {
+	if !ok || (auth.Code != tokenExpiredCode && auth.Code != "") {
 		return false
 	}
 	var payload map[string]json.RawMessage
 	return json.Unmarshal(body, &payload) == nil && payload != nil
-}
-
-func (c *Client) get(ctx context.Context, path string, direct bool) ([]byte, error) {
-	resp, _, err := c.send(ctx, path, direct)
-	if err != nil {
-		return nil, err
-	}
-	return readResponse(resp, path)
 }
 
 func (c *Client) send(ctx context.Context, path string, direct bool) (*http.Response, *url.URL, error) {
@@ -406,7 +534,7 @@ func (c *Client) send(ctx context.Context, path string, direct bool) (*http.Resp
 		client = &http.Client{Timeout: httpTimeout}
 	}
 	target := *req.URL
-	if direct || c.command {
+	if direct || c.Renewal == RenewalCommand {
 		clone := *client
 		if direct {
 			clone.Jar = nil

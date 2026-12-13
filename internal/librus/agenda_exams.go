@@ -16,13 +16,6 @@ type Exam struct {
 	TimeFrom string
 }
 
-type Assignment struct {
-	Topic   string
-	Text    string
-	Date    string
-	DueDate string
-}
-
 type homeWorkEvent struct {
 	Content  string
 	Date     string
@@ -37,9 +30,35 @@ func hasExamHeading(s string) bool {
 	return examHeading.MatchString(strings.Join(strings.Fields(s), " "))
 }
 
+type homeWorkCategory struct {
+	Id   FlexID
+	Name string
+}
+
+// homeWorks fetches the HomeWorks list (T is the entry shape) — one helper
+// for Exams and schedule enrichment.
+func homeWorks[T any](c *Client, ctx context.Context) ([]T, error) {
+	return apiList[T](c, ctx, "HomeWorks", "HomeWorks")
+}
+
+// homeWorkCategoryNames fetches HomeWorks/Categories and resolves names.
+func homeWorkCategoryNames(ctx context.Context, c *Client) (map[FlexID]string, error) {
+	categories, err := apiList[homeWorkCategory](c, ctx, "HomeWorks/Categories", "Categories")
+	if err != nil {
+		return nil, err
+	}
+	names := map[FlexID]string{}
+	for _, category := range categories {
+		if strings.TrimSpace(string(category.Id)) != "" {
+			addUnique(names, category.Id, strings.TrimSpace(category.Name))
+		}
+	}
+	return names, nil
+}
+
 // Exams uses the calendar date in day’s location, not the current time of day.
 func (c *Client) Exams(ctx context.Context, day time.Time) ([]Exam, error) {
-	events, err := apiList[homeWorkEvent](c, ctx, "HomeWorks", "HomeWorks")
+	events, err := homeWorks[homeWorkEvent](c, ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -57,17 +76,9 @@ func (c *Client) Exams(ctx context.Context, day time.Time) ([]Exam, error) {
 
 	names := map[FlexID]string{}
 	if needCategories {
-		categories, err := apiList[struct {
-			Id   FlexID
-			Name string
-		}](c, ctx, "HomeWorks/Categories", "Categories")
+		names, err = homeWorkCategoryNames(ctx, c)
 		if err != nil {
 			return nil, err
-		}
-		for _, category := range categories {
-			if strings.TrimSpace(string(category.Id)) != "" {
-				addUnique(names, category.Id, strings.TrimSpace(category.Name))
-			}
 		}
 	}
 
@@ -82,30 +93,4 @@ func (c *Client) Exams(ctx context.Context, day time.Time) ([]Exam, error) {
 		return cmp.Or(strings.Compare(a.Date, b.Date), strings.Compare(a.TimeFrom, b.TimeFrom))
 	})
 	return exams, nil
-}
-
-// Homework sorts by due date and keeps undated or invalid due dates at the end in api order.
-func (c *Client) Homework(ctx context.Context) ([]Assignment, error) {
-	items, err := apiList[Assignment](c, ctx, "HomeWorkAssignments", "HomeWorkAssignments")
-	if err != nil {
-		return nil, err
-	}
-
-	dated := items[:0]
-	var undated []Assignment
-	for _, item := range items {
-		if _, ok := parseDate(item.Date); !ok {
-			item.Date = ""
-		}
-		if _, ok := parseDate(item.DueDate); !ok {
-			item.DueDate = ""
-			undated = append(undated, item)
-		} else {
-			dated = append(dated, item)
-		}
-	}
-	slices.SortStableFunc(dated, func(a, b Assignment) int {
-		return strings.Compare(a.DueDate, b.DueDate)
-	})
-	return append(dated, undated...), nil
 }

@@ -8,6 +8,13 @@ import (
 	"librus/internal/librus"
 )
 
+const (
+	dateLayoutFull    = "02.01.2006"
+	dateLayoutShort   = "02.01"
+	timeLayoutSeconds = "15:04:05"
+	timeLayoutClock   = "15:04"
+)
+
 var planWeekdays = [...]string{
 	"Niedziela", "Poniedziałek", "Wtorek", "Środa", "Czwartek", "Piątek", "Sobota",
 }
@@ -19,7 +26,7 @@ func Timetable(w io.Writer, days []librus.PlanDay) error {
 		b.WriteString("Brak lekcji.\n")
 	}
 	for _, day := range days {
-		fmt.Fprintf(&b, "\n%s, %s\n", planWeekdays[day.Date.Weekday()], day.Date.Format("02.01.2006"))
+		fmt.Fprintf(&b, "\n%s, %s\n", planWeekdays[day.Date.Weekday()], day.Date.Format(dateLayoutFull))
 		empty := true
 		for _, slot := range day.Slots {
 			indent := "  "

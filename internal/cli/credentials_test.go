@@ -193,7 +193,7 @@ func TestCredentialRecoveryFailuresPreserveStorage(t *testing.T) {
 					return rememberedState("fresh"), nil
 				}}
 			var errOut bytes.Buffer
-			client, code := schoolClient(ctx, deps, &errOut)
+			client, code := authClient(ctx, deps, &errOut)
 			if code != 0 {
 				t.Fatal("failed to prepare callback")
 			}

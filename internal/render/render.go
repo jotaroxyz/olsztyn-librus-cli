@@ -17,6 +17,17 @@ const (
 	red    = "\x1b[31m"
 )
 
+// percent shade thresholds, in tenths of a percent (see shadeFor).
+const (
+	rowShadeYellow   = 550
+	rowShadeGreen    = 750
+	totalShadeYellow = 750
+	totalShadeGreen  = 900
+)
+
+// SessionExpired is the canonical expired-session sentence.
+const SessionExpired = "Sesja wygasła. Uruchom: librus login."
+
 const footer = "Wynik na podstawie wpisów API, nie oficjalnych statystyk szkoły. Brak wpisu nie jest liczony jako obecność."
 
 type column struct {
@@ -35,14 +46,14 @@ var columns = []column{
 	{header: "%", cell: librus.Percent, shade: true},
 }
 
-func Render(w io.Writer, report *librus.Report, title string, color bool) error {
+func Attendance(w io.Writer, report *librus.Report, title string, color bool) error {
 	total := report.Total
 
 	var b strings.Builder
 	if title != "" {
 		fmt.Fprintf(&b, "Frekwencja — %s\n\n", title)
 	}
-	fmt.Fprintf(&b, "Frekwencja ogólna: %s\n", paint(librus.Percent(total), shadeFor(total, 750, 900), color))
+	fmt.Fprintf(&b, "Frekwencja ogólna: %s\n", paint(librus.Percent(total), shadeFor(total, totalShadeYellow, totalShadeGreen), color))
 	fmt.Fprintf(&b, "%s · %s · %s · %s · %s\n",
 		count(total.Present, "obecność", "obecności", "obecności"),
 		count(total.Late, "spóźnienie", "spóźnienia", "spóźnień"),
@@ -66,7 +77,7 @@ func Render(w io.Writer, report *librus.Report, title string, color bool) error 
 
 	body := make([]line, 0, len(report.Rows))
 	for _, row := range report.Rows {
-		l := line{cells: cells(row), shade: shadeFor(row, 550, 750)}
+		l := line{cells: cells(row), shade: shadeFor(row, rowShadeYellow, rowShadeGreen)}
 		body = append(body, l)
 		for i, cell := range l.cells {
 			if n := utf8.RuneCountInString(cell); n > widths[i] {
@@ -74,7 +85,7 @@ func Render(w io.Writer, report *librus.Report, title string, color bool) error 
 			}
 		}
 	}
-	totalLine := line{cells: cells(total), shade: shadeFor(total, 750, 900), bolded: true}
+	totalLine := line{cells: cells(total), shade: shadeFor(total, totalShadeYellow, totalShadeGreen), bolded: true}
 	for i, cell := range totalLine.cells {
 		if n := utf8.RuneCountInString(cell); n > widths[i] {
 			widths[i] = n

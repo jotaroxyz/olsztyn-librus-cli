@@ -2,8 +2,6 @@ package librus
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -37,8 +35,6 @@ type planEntry struct {
 	IsSubstitutionClass bool
 	Classroom           struct{ Name, Symbol string }
 }
-
-var errScheduleRange = errors.New("ScheduleRange")
 
 // Schedule projects the supplied local date or its Monday–Sunday week.
 func (c *Client) Schedule(ctx context.Context, day time.Time, oneDay bool) ([]PlanDay, error) {
@@ -81,23 +77,23 @@ func (c *Client) scheduleDays(ctx context.Context, first time.Time, count int) (
 		end := min(len(days), start+7-offset)
 		// the attendance decoder flattens slots; decode only the displayed dates here.
 		chunk, err := getAPI(c, ctx, timetablesPath+monday.Format(dateLayout), func(body []byte) ([][][]*planEntry, error) {
-			var res struct{ Timetable map[string]json.RawMessage }
-			if err := json.Unmarshal(body, &res); err != nil {
-				return nil, fmt.Errorf("Timetable: %w", err)
+			daysByKey, err := decodeTimetableDays(body)
+			if err != nil {
+				return nil, err
 			}
-			if res.Timetable == nil {
+			if daysByKey == nil {
 				return nil, errMissingTimetable
 			}
 			byDay := make([][][]*planEntry, end-start)
 			for i, plan := range days[start:end] {
 				key := plan.Date.Format(dateLayout)
-				raw, ok := res.Timetable[key]
+				raw, ok := daysByKey[key]
 				if !ok {
 					key = plan.Date.Weekday().String()
-					raw, ok = res.Timetable[key]
+					raw, ok = daysByKey[key]
 				}
 				if ok {
-					slots, err := decodePlanSlots(raw)
+					slots, err := decodeTimetableSlots[planEntry](raw, func(e planEntry) FlexID { return e.LessonNo })
 					if err != nil {
 						return nil, fmt.Errorf("Timetable[%s]: %w", key, err)
 					}
@@ -173,30 +169,4 @@ func (c *Client) scheduleDays(ctx context.Context, first time.Time, count int) (
 		return nil, err
 	}
 	return days, nil
-}
-
-func decodePlanSlots(raw json.RawMessage) ([][]*planEntry, error) {
-	var slots [][]*planEntry
-	if err := json.Unmarshal(raw, &slots); err == nil {
-		return slots, nil
-	}
-	var flat []*planEntry
-	if err := json.Unmarshal(raw, &flat); err != nil {
-		return nil, err
-	}
-	slots = make([][]*planEntry, 0, len(flat))
-	var lastNo FlexID
-	for _, entry := range flat {
-		if entry == nil {
-			continue
-		}
-		if entry.LessonNo != "" && entry.LessonNo == lastNo {
-			last := len(slots) - 1
-			slots[last] = append(slots[last], entry)
-		} else {
-			slots = append(slots, []*planEntry{entry})
-		}
-		lastNo = entry.LessonNo
-	}
-	return slots, nil
 }

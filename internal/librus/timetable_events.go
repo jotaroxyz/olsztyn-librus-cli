@@ -22,11 +22,11 @@ func (c *Client) EnrichSchedule(ctx context.Context, days []PlanDay) ([]PlanDay,
 		byDate[day.Date.Format(dateLayout)] = i
 	}
 
-	events, err := apiList[struct {
+	events, err := homeWorks[struct {
 		homeWorkEvent
 		Id      FlexID
 		Subject ID
-	}](c, ctx, "HomeWorks", "HomeWorks")
+	}](c, ctx)
 	if fatal := enrichmentError(ctx, err); fatal != nil {
 		return nil, fatal
 	}
@@ -47,19 +47,11 @@ func (c *Client) EnrichSchedule(ctx context.Context, days []PlanDay) ([]PlanDay,
 	names := make(map[FlexID]string)
 	categoriesUnavailable := false
 	if needCategories {
-		categories, err := apiList[struct {
-			Id   FlexID
-			Name string
-		}](c, ctx, "HomeWorks/Categories", "Categories")
+		names, err = homeWorkCategoryNames(ctx, c)
 		if fatal := enrichmentError(ctx, err); fatal != nil {
 			return nil, fatal
 		}
 		categoriesUnavailable = err != nil
-		for _, category := range categories {
-			if strings.TrimSpace(string(category.Id)) != "" {
-				addUnique(names, category.Id, strings.TrimSpace(category.Name))
-			}
-		}
 	}
 
 	enriched := slices.Clone(days)

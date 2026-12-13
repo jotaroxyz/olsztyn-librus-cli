@@ -42,14 +42,13 @@ func TestReauthenticationAdoptsSessionAndPreservesClient(t *testing.T) {
 		}
 		_, _ = io.WriteString(w, `{"Attendances":[{"Id":42}]}`)
 	})
-	c.canRenew = false
+	c.renewalState.portalRenewalLeft = false
 	origin, _ := url.Parse(c.BaseURL)
 	jar, _ := cookiejar.New(nil)
 	jar.SetCookies(origin, []*http.Cookie{{Name: oauthCookie, Value: "stale", Path: "/"}})
 	c.renewed = &renewedSession{origin: origin, jar: jar}
 	c.HTTP.Jar, _ = cookiejar.New(nil)
 	c.HTTP.Jar.SetCookies(origin, []*http.Cookie{{Name: "jar-only", Value: "kept"}})
-	c.grades = map[FlexID]gradeRecord{"grade": {Id: "grade"}}
 	originalHTTP, originalURL := c.HTTP, c.BaseURL
 	calls := 0
 	c.Reauthenticate = func(context.Context) (*session.State, error) {
@@ -65,8 +64,8 @@ func TestReauthenticationAdoptsSessionAndPreservesClient(t *testing.T) {
 			t.Fatalf("rows = %v, error = %v", rows, err)
 		}
 	}
-	if calls != 1 || requests.Load() != 3 || c.Reauthenticate != nil || c.canRenew || c.renewed != nil ||
-		c.HTTP != originalHTTP || c.BaseURL != originalURL || !c.command || c.grades["grade"].Id != "grade" ||
+	if calls != 1 || requests.Load() != 3 || c.Reauthenticate != nil || c.renewalState.portalRenewalLeft || c.renewed != nil ||
+		c.HTTP != originalHTTP || c.BaseURL != originalURL || c.Renewal != RenewalCommand ||
 		!reflect.DeepEqual(c.Cookies, reauthenticatedState().Cookies) || c.UserAgent != "replacement-ua" {
 		t.Fatalf("replacement changed client configuration or recovery budgets: calls=%d requests=%d client=%+v", calls, requests.Load(), c)
 	}
@@ -131,20 +130,20 @@ func TestReauthenticationPortalPrecedence(t *testing.T) {
 				t.Fatalf("callback=%d notices=%d requests=%d; want %d/%d/%d", calls, visits.Load(), requests.Load(), wantCalls, wantVisits, wantRequests)
 			}
 			if mode == "portal success" {
-				if c.Reauthenticate == nil || c.renewed == nil || c.canRenew {
+				if c.Reauthenticate == nil || c.renewed == nil || c.renewalState.portalRenewalLeft {
 					t.Fatal("portal renewal consumed the credential callback or reset its own budget")
 				}
 				portalExpired.Store(true)
 				if _, err := c.Attendances(context.Background()); err != nil {
 					t.Fatal(err)
 				}
-				if calls != 1 || visits.Load() != 1 || requests.Load() != 4 || c.canRenew || c.renewed != nil {
+				if calls != 1 || visits.Load() != 1 || requests.Load() != 4 || c.renewalState.portalRenewalLeft || c.renewed != nil {
 					t.Fatal("later expiry did not use credentials with the exhausted portal budget")
 				}
 			} else if c.renewed != nil || c.Reauthenticate != nil {
 				t.Fatal("reauthentication retained an overlay or callback")
 			}
-			if (mode == "no saved cookies" || mode == "empty code") && !c.canRenew {
+			if (mode == "no saved cookies" || mode == "empty code") && !c.renewalState.portalRenewalLeft {
 				t.Fatal("credential recovery consumed an unused portal renewal budget")
 			}
 		})
@@ -191,9 +190,9 @@ func TestReauthenticationRejectsIneligibleInitialResponses(t *testing.T) {
 				w.WriteHeader(tc.status)
 				_, _ = io.WriteString(w, tc.body)
 			})
-			c.canRenew = false
+			c.renewalState.portalRenewalLeft = false
 			if tc.name == "off-origin effective response" {
-				c.command = false
+				c.Renewal = RenewalNone
 			}
 			calls := 0
 			c.Reauthenticate = func(context.Context) (*session.State, error) {
@@ -287,7 +286,7 @@ func TestReauthenticationFailureIsConsumedWithoutAdoption(t *testing.T) {
 					_, _ = io.WriteString(w, `{"Attendances":`)
 				}
 			})
-			c.canRenew = false
+			c.renewalState.portalRenewalLeft = false
 			origin, _ := url.Parse(c.BaseURL)
 			jar, _ := cookiejar.New(nil)
 			jar.SetCookies(origin, []*http.Cookie{{Name: oauthCookie, Value: "overlay", Path: "/"}})
