@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"librus/internal/appdata"
+	"librus/internal/session"
 )
 
 const environmentKey = `Environment`
@@ -93,21 +94,13 @@ func Convert(ctx context.Context) error {
 	if err := validateConversionPaths(legacyDir, currentDir, executable); err != nil {
 		return err
 	}
-	if err := convert(ctx, registryPathStore{}, legacyDir, currentDir, executable, moveSession, os.RemoveAll); err != nil {
+	if err := convert(ctx, registryPathStore{}, legacyDir, currentDir, executable, session.MigrateFile, os.RemoveAll); err != nil {
 		return err
 	}
 	if updated, removed := removePathEntry(os.Getenv("PATH"), legacyDir); removed {
 		_ = os.Setenv("PATH", updated)
 	}
 	return nil
-}
-
-func hasPathConflict(store pathStore, legacyDir, currentDir string) (bool, error) {
-	value, err := store.read()
-	if err != nil {
-		return false, err
-	}
-	return hasPathConflictValues(value, "", legacyDir, currentDir), nil
 }
 
 func hasPathConflictValues(stored, effective, legacyDir, currentDir string) bool {
@@ -195,30 +188,6 @@ func pathWithin(path, parent string) bool {
 	parent = filepath.Clean(parent)
 	return strings.EqualFold(path, parent) ||
 		strings.HasPrefix(strings.ToLower(path), strings.ToLower(parent)+string(filepath.Separator))
-}
-
-func moveSession(legacyDir, currentDir string) error {
-	oldPath := filepath.Join(legacyDir, "session.dat")
-	newPath := filepath.Join(currentDir, "session.dat")
-	if info, err := os.Stat(newPath); err == nil {
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("docelowa sesja nie jest zwykłym plikiem")
-		}
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if info, err := os.Stat(oldPath); errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
-	} else if !info.Mode().IsRegular() {
-		return fmt.Errorf("stara sesja nie jest zwykłym plikiem")
-	}
-	if err := os.MkdirAll(currentDir, appdata.DirMode); err != nil {
-		return err
-	}
-	return os.Rename(oldPath, newPath)
 }
 
 func hasPathEntry(value, target string) bool {

@@ -7,12 +7,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"time"
 )
 
 const maxInstallerSize = 128 << 20
-
-var downloadClient = &http.Client{Timeout: 5 * time.Minute}
 
 func install(ctx context.Context, url string, launch func(context.Context, string, string) error) error {
 	dir, err := os.MkdirTemp("", "librus-update-*")
@@ -45,7 +42,7 @@ func download(ctx context.Context, url, path string) error {
 		return err
 	}
 	req.Header.Set("User-Agent", "librus-cli")
-	resp, err := downloadClient.Do(req)
+	resp, err := seams.downloadClient.Do(req)
 	if err != nil {
 		return err
 	}

@@ -7,6 +7,12 @@ if ($content -notmatch 'Version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"') {
 }
 $version = $Matches[1]
 
+$sessionContent = Get-Content -Raw internal/session/session.go
+if ($sessionContent -notmatch '\sFileName\s*=\s*"([^"]+)"') {
+    throw "Nie znaleziono FileName w internal/session/session.go"
+}
+$sessionFileName = $Matches[1]
+
 $go = "C:\Program Files\Go\bin\go.exe"
 if (-not (Test-Path $go)) {
     $go = "go"
@@ -39,7 +45,7 @@ if (-not $iscc) {
     throw "Nie znaleziono Inno Setup 6 (ISCC.exe). Zainstaluj Inno Setup 6."
 }
 
-& $iscc "/DAppVersion=$version" "installer\librus.iss"
+& $iscc "/DAppVersion=$version" "/DSessionFileName=$sessionFileName" "installer\librus.iss"
 if ($LASTEXITCODE -ne 0) {
     throw "ISCC failed"
 }

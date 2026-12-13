@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"librus/internal/session"
 )
 
 type fakePathStore struct {
@@ -68,8 +70,8 @@ func TestPathEntriesNormalizeQuotesAndVariables(t *testing.T) {
 func TestMoveSessionPreservesValidDestination(t *testing.T) {
 	legacy := t.TempDir()
 	current := filepath.Join(t.TempDir(), "jotaroxyz", "librus-cli")
-	oldPath := filepath.Join(legacy, "session.dat")
-	newPath := filepath.Join(current, "session.dat")
+	oldPath := session.PathIn(legacy)
+	newPath := session.PathIn(current)
 	if err := os.WriteFile(oldPath, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +81,7 @@ func TestMoveSessionPreservesValidDestination(t *testing.T) {
 	if err := os.WriteFile(newPath, []byte("new"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := moveSession(legacy, current); err != nil {
+	if err := session.MigrateFile(legacy, current); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(oldPath); err != nil || string(got) != "old" {
@@ -93,16 +95,16 @@ func TestMoveSessionPreservesValidDestination(t *testing.T) {
 func TestMoveSessionRejectsDirectories(t *testing.T) {
 	legacy := t.TempDir()
 	current := filepath.Join(t.TempDir(), "jotaroxyz", "librus-cli")
-	oldPath := filepath.Join(legacy, "session.dat")
-	newPath := filepath.Join(current, "session.dat")
+	oldPath := session.PathIn(legacy)
+	newPath := session.PathIn(current)
 	if err := os.WriteFile(oldPath, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(newPath, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := moveSession(legacy, current); err == nil {
-		t.Fatal("moveSession accepted a directory destination")
+	if err := session.MigrateFile(legacy, current); err == nil {
+		t.Fatal("MigrateFile accepted a directory destination")
 	}
 	if _, err := os.Stat(oldPath); err != nil {
 		t.Fatalf("old session was removed: %v", err)
@@ -169,6 +171,16 @@ func TestHasPathConflictIncludesEffectivePath(t *testing.T) {
 			}
 		})
 	}
+}
+
+// hasPathConflict is a test-only wrapper: it reads the stored PATH from
+// store and reports a conflict against the stored value alone.
+func hasPathConflict(store pathStore, legacyDir, currentDir string) (bool, error) {
+	value, err := store.read()
+	if err != nil {
+		return false, err
+	}
+	return hasPathConflictValues(value, "", legacyDir, currentDir), nil
 }
 
 func TestHasPathConflict(t *testing.T) {

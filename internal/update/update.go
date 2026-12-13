@@ -21,17 +21,34 @@ const (
 	// CacheFile is the update-check cache name next to the session file.
 	CacheFile = "update.json"
 
-	releasesURL  = "https://github.com/jotaroxyz/olsztyn-librus-cli/releases"
+	repoSlug     = "jotaroxyz/olsztyn-librus-cli"
+	releasesURL  = "https://github.com/" + repoSlug + "/releases"
 	releasesPage = releasesURL + "/latest"
+	latestURL    = "https://api.github.com/repos/" + repoSlug + "/releases/latest"
 	cacheTTL     = 15 * time.Minute
 )
 
-var (
-	latestURL         = "https://api.github.com/repos/jotaroxyz/olsztyn-librus-cli/releases/latest"
-	httpClient        = &http.Client{Timeout: 2 * time.Second}
-	now               = time.Now
-	errInvalidRelease = errors.New("github: nieprawidłowe dane wydania")
-)
+var errInvalidRelease = errors.New("github: nieprawidłowe dane wydania")
+
+// seams is the package's only mutable test seam. production reads the
+// defaults; tests replace fields via swapSeams (seams_test.go) and
+// restore them on cleanup. kept as package globals, not deps-style
+// injection, because cli already injects Run/Notify through main and
+// no production caller needs to override these. immutable vars
+// (errInvalidRelease, releaseTagPattern) are not seams.
+type seamSet struct {
+	latestURL      string
+	httpClient     *http.Client
+	downloadClient *http.Client
+	now            func() time.Time
+}
+
+var seams = seamSet{
+	latestURL:      latestURL,
+	httpClient:     &http.Client{Timeout: 2 * time.Second},
+	downloadClient: &http.Client{Timeout: 5 * time.Minute},
+	now:            time.Now,
+}
 
 type cache struct {
 	CheckedAt time.Time `json:"checked_at"`
@@ -61,11 +78,11 @@ func RemoveCache() error {
 // Notify writes a single line to w when a newer release than current exists.
 func Notify(ctx context.Context, current string, w io.Writer, cachePath string) {
 	c, ok := readCache(cachePath)
-	if !ok || now().Sub(c.CheckedAt) >= cacheTTL {
+	if !ok || seams.now().Sub(c.CheckedAt) >= cacheTTL {
 		if latest, err := latestVersion(ctx); err == nil {
 			c.Latest = latest
 		}
-		c.CheckedAt = now()
+		c.CheckedAt = seams.now()
 		writeCache(cachePath, c)
 	}
 	if c.Latest == "" || !IsNewer(current, c.Latest) {
@@ -84,13 +101,13 @@ func latestVersion(ctx context.Context) (string, error) {
 }
 
 func fetchReleaseTag(ctx context.Context, strict bool) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, seams.latestURL, nil)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "librus-cli")
-	resp, err := httpClient.Do(req)
+	resp, err := seams.httpClient.Do(req)
 	if err != nil {
 		return "", err
 	}

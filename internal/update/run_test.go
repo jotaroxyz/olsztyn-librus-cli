@@ -12,12 +12,12 @@ import (
 	"testing"
 )
 
-const installerURL = "https://github.com/jotaroxyz/olsztyn-librus-cli/releases/download/"
+const installerURL = "https://github.com/" + repoSlug + "/releases/download/"
 
 func TestRunFreshCheck(t *testing.T) {
 	t.Setenv("LOCALAPPDATA", t.TempDir())
 	path := DefaultCachePath()
-	writeCache(path, cache{CheckedAt: now(), Latest: "v99.0.0"})
+	writeCache(path, cache{CheckedAt: seams.now(), Latest: "v99.0.0"})
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)

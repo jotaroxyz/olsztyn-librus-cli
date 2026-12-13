@@ -21,9 +21,7 @@ func isolateInstaller(t *testing.T, handler http.HandlerFunc) string {
 	}
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	old := downloadClient
-	downloadClient = srv.Client()
-	t.Cleanup(func() { downloadClient = old })
+	swapSeams(t, nil, nil, srv.Client(), nil)
 	return srv.URL
 }
 
@@ -161,8 +159,8 @@ func TestInstallPostHandoffCancellation(t *testing.T) {
 }
 
 func TestDownloadClientTimeout(t *testing.T) {
-	if downloadClient == httpClient || downloadClient.Timeout.Minutes() < 1 || downloadClient.Timeout.Minutes() > 10 {
-		t.Fatalf("download timeout=%s", downloadClient.Timeout)
+	if seams.downloadClient == seams.httpClient || seams.downloadClient.Timeout.Minutes() < 1 || seams.downloadClient.Timeout.Minutes() > 10 {
+		t.Fatalf("download timeout=%s", seams.downloadClient.Timeout)
 	}
 }
 

@@ -24,6 +24,64 @@ var (
 // StateVersion is the version of the State format written by this build.
 const StateVersion = 1
 
+// FileName is the on-disk session file name. single source of truth:
+// build.ps1 parses it and passes it to Inno as /DSessionFileName;
+// installer/librus.iss must not default it.
+const FileName = "session.dat"
+
+const (
+	// LegacyDirName is the Playwright-era storage directory under BaseDir.
+	LegacyDirName = "frekwencja"
+	// LegacyFileName is the Playwright-era storage file name.
+	LegacyFileName = "session.json"
+)
+
+// PathIn returns the session file path inside dir.
+func PathIn(dir string) string {
+	return filepath.Join(dir, FileName)
+}
+
+// CurrentPath returns the session file path in the app data directory.
+func CurrentPath() string {
+	return appdata.File(FileName)
+}
+
+// LegacyPathIn returns the legacy storage path under baseDir.
+func LegacyPathIn(baseDir string) string {
+	return filepath.Join(baseDir, LegacyDirName, LegacyFileName)
+}
+
+// LegacyPath returns the legacy storage path under the per-user base directory.
+func LegacyPath() string {
+	return LegacyPathIn(appdata.BaseDir())
+}
+
+// MigrateFile moves the session file from fromDir to toDir, preserving an
+// existing regular destination file. used when the install directory moves.
+func MigrateFile(fromDir, toDir string) error {
+	oldPath := PathIn(fromDir)
+	newPath := PathIn(toDir)
+	if info, err := os.Stat(newPath); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("docelowa sesja nie jest zwykłym plikiem")
+		}
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if info, err := os.Stat(oldPath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	} else if !info.Mode().IsRegular() {
+		return fmt.Errorf("stara sesja nie jest zwykłym plikiem")
+	}
+	if err := os.MkdirAll(toDir, appdata.DirMode); err != nil {
+		return err
+	}
+	return os.Rename(oldPath, newPath)
+}
+
 type Cookie struct {
 	Name   string `json:"name"`
 	Value  string `json:"value"`
@@ -47,6 +105,20 @@ func NewState(userAgent string, cookies []Cookie) *State {
 	return &State{Version: StateVersion, UserAgent: userAgent, Cookies: cookies}
 }
 
+// Usable reports whether the state carries at least one complete cookie.
+// a nil state is not usable.
+func (s *State) Usable() bool {
+	if s == nil {
+		return false
+	}
+	for _, cookie := range s.Cookies {
+		if cookie.Name != "" && cookie.Value != "" && cookie.Domain != "" {
+			return true
+		}
+	}
+	return false
+}
+
 type Store struct {
 	Path       string
 	LegacyPath string
@@ -54,8 +126,8 @@ type Store struct {
 
 func DefaultStore() *Store {
 	return &Store{
-		Path:       appdata.File("session.dat"),
-		LegacyPath: filepath.Join(appdata.BaseDir(), "frekwencja", "session.json"),
+		Path:       CurrentPath(),
+		LegacyPath: LegacyPath(),
 	}
 }
 

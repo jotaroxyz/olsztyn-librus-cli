@@ -212,20 +212,12 @@ func stubServer(t *testing.T, handler http.HandlerFunc) {
 	t.Helper()
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	oldURL, oldClient := latestURL, httpClient
-	latestURL = srv.URL
-	httpClient = srv.Client()
-	t.Cleanup(func() {
-		latestURL = oldURL
-		httpClient = oldClient
-	})
+	swapSeams(t, &srv.URL, srv.Client(), nil, nil)
 }
 
 func freezeNow(t *testing.T, at time.Time) {
 	t.Helper()
-	old := now
-	now = func() time.Time { return at }
-	t.Cleanup(func() { now = old })
+	swapSeams(t, nil, nil, nil, func() time.Time { return at })
 }
 
 func TestRemoveCache(t *testing.T) {

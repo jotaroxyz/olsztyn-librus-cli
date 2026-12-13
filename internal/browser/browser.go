@@ -167,6 +167,9 @@ func login(ctx context.Context, credentials *session.Credentials) (*session.Stat
 		}
 
 		state := session.NewState(userAgent, cookies)
+		if !state.Usable() {
+			continue
+		}
 		if _, err := librus.NewClient(state).Attendances(loginCtx); err == nil {
 			captured, confirmed, stable := capture.validated(revision)
 			if !stable {
@@ -265,12 +268,6 @@ func browserPathWithDefault(defaultPath string) (string, error) {
 		return defaultPath, nil
 	}
 	return "", errNoBrowser
-}
-
-// edgePath is retained for package-local callers and tests; it now returns
-// Edge or the Windows default browser when Edge is unavailable.
-func edgePath() (string, error) {
-	return browserPath()
 }
 
 func defaultBrowserPath() string {

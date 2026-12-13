@@ -5,6 +5,7 @@ import (
 	"regexp"
 )
 
+// immutable: compiled once, never mutated; not a test seam (see seamSet).
 var releaseTagPattern = regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
 func run(ctx context.Context, current string, open func(context.Context, string) error) (string, error) {

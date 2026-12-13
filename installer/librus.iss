@@ -2,6 +2,10 @@
   #error Zdefiniuj AppVersion, np. ISCC /DAppVersion=x.y.z installer\librus.iss; build.ps1 robi to automatycznie.
 #endif
 
+#ifndef SessionFileName
+  #error Zdefiniuj SessionFileName, np. ISCC /DSessionFileName=session.dat installer\librus.iss; build.ps1 robi to automatycznie.
+#endif
+
 [Setup]
 AppId={{6B1C2F4A-9D3E-4A7B-8C5D-1E2F3A4B5C6D}
 AppName=Librus CLI
@@ -148,8 +152,9 @@ function MigrateLegacySession(LegacyDir, NewDir: string): Boolean;
 var
   OldSession, NewSession: string;
 begin
-  OldSession := AddBackslash(LegacyDir) + 'session.dat';
-  NewSession := AddBackslash(NewDir) + 'session.dat';
+  { nazwa pliku sesji: session.FileName (internal/session/session.go), przekazywana przez build.ps1 jako /DSessionFileName }
+  OldSession := AddBackslash(LegacyDir) + '{#SessionFileName}';
+  NewSession := AddBackslash(NewDir) + '{#SessionFileName}';
   if DirExists(OldSession) or DirExists(NewSession) then
   begin
     Result := False;
