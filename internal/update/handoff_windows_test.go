@@ -16,32 +16,41 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// handoffFixtureEnv marks a copy of this executable as the fake installer or
+// the parent it waits for. TestMain checks it before running any test.
+const handoffFixtureEnv = "LIBRUS_UPDATE_TEST_FIXTURE"
+
 type handoffFixture struct {
 	PID  int
 	Args []string
 }
 
-// TestMain lets a copy of this executable act as a harmless installer.
+// TestMain lets a copy of this executable act as a harmless installer: it
+// reports its arguments into the parent of its staging directory and exits once
+// that directory holds "release".
 func TestMain(m *testing.M) {
-	root := os.Getenv("LIBRUS_UPDATE_TEST_FIXTURE")
-	if root == "" {
+	if os.Getenv(handoffFixtureEnv) == "" {
 		os.Exit(m.Run())
 	}
 	if len(os.Args) < 2 {
 		os.Exit(2)
 	}
-	if os.Args[1] != "parent" {
-		data, _ := json.Marshal(handoffFixture{PID: os.Getpid(), Args: os.Args[1:]})
-		if err := os.WriteFile(filepath.Join(root, "started.tmp"), data, 0o600); err != nil {
-			os.Exit(3)
+	if os.Args[1] == "parent" {
+		for {
+			time.Sleep(time.Minute)
 		}
-		if err := os.Rename(filepath.Join(root, "started.tmp"), filepath.Join(root, "started")); err != nil {
-			os.Exit(3)
-		}
+	}
+	report := filepath.Dir(filepath.Dir(os.Args[0]))
+	data, _ := json.Marshal(handoffFixture{PID: os.Getpid(), Args: os.Args[1:]})
+	if err := os.WriteFile(filepath.Join(report, "started.tmp"), data, 0o600); err != nil {
+		os.Exit(3)
+	}
+	if err := os.Rename(filepath.Join(report, "started.tmp"), filepath.Join(report, "started")); err != nil {
+		os.Exit(3)
 	}
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, err := os.Stat(filepath.Join(root, "release")); err == nil {
+		if _, err := os.Stat(filepath.Join(report, "release")); err == nil {
 			os.Exit(0)
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -50,33 +59,46 @@ func TestMain(m *testing.M) {
 }
 
 func TestInstallerCommandExecutes(t *testing.T) {
-	for _, alreadyGone := range []bool{false, true} {
-		t.Run(fmt.Sprintf("parent already gone=%t", alreadyGone), func(t *testing.T) {
+	root := t.TempDir()
+	for _, key := range []string{"LOCALAPPDATA", "TMP", "TEMP"} {
+		t.Setenv(key, root)
+	}
+	t.Setenv(handoffFixtureEnv, "1")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	installer, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	systemDir, err := windows.GetSystemDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, run := range []struct {
+		name              string
+		parentAlreadyGone bool
+	}{
+		{name: "waits for a live parent"},
+		{name: "parent already gone", parentAlreadyGone: true},
+	} {
+		t.Run(run.name, func(t *testing.T) {
+			// A handoff is dominated by the time Windows PowerShell needs to
+			// start and finish, so the two runs share that wait.
+			t.Parallel()
 			root := t.TempDir()
-			for _, key := range []string{"LOCALAPPDATA", "TMP", "TEMP"} {
-				t.Setenv(key, root)
-			}
-			t.Setenv("LIBRUS_UPDATE_TEST_FIXTURE", root)
 			dir := filepath.Join(root, "Zażółć ' $x; & [abc]")
 			if err := os.Mkdir(dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			exe, err := os.Executable()
-			if err != nil {
-				t.Fatal(err)
-			}
-			data, err := os.ReadFile(exe)
-			if err != nil {
-				t.Fatal(err)
-			}
 			setup := filepath.Join(dir, "librus-setup.exe")
-			if err := os.WriteFile(setup, data, 0o700); err != nil {
+			if err := os.WriteFile(setup, installer, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			systemDir, err := windows.GetSystemDirectory()
-			if err != nil {
-				t.Fatal(err)
-			}
+			started := filepath.Join(root, "started")
+			release := filepath.Join(root, "release")
 			parent := exec.Command(exe, "parent")
 			parentDone := startHandoffTestProcess(t, parent, systemDir)
 			stopParent := func() {
@@ -90,13 +112,14 @@ func TestInstallerCommandExecutes(t *testing.T) {
 					t.Fatal("parent did not exit")
 				}
 			}
-			if alreadyGone {
+			if run.parentAlreadyGone {
 				stopParent()
 			}
 			helper := installerCommand(systemDir, setup, dir, parent.Process.Pid)
 			helperDone := startHandoffTestProcess(t, helper, systemDir)
-			started := filepath.Join(root, "started")
-			if !alreadyGone {
+			if !run.parentAlreadyGone {
+				// Longer than the ~0.6 s a helper that ignores its parent needs
+				// to reach Start-Process, so an early installer is caught.
 				select {
 				case <-helperDone:
 					t.Fatalf("helper exited while parent alive: %v", helper.ProcessState)
@@ -107,46 +130,16 @@ func TestInstallerCommandExecutes(t *testing.T) {
 				}
 				stopParent()
 			}
-			deadline := time.Now().Add(15 * time.Second)
-			for {
-				data, err = os.ReadFile(started)
-				if err == nil {
-					break
-				}
-				select {
-				case <-helperDone:
-					t.Fatalf("helper exited without executing fixture: %v", helper.ProcessState)
-				default:
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("fixture did not start")
-				}
-				time.Sleep(20 * time.Millisecond)
-			}
-			var fixture handoffFixture
-			if err := json.Unmarshal(data, &fixture); err != nil {
-				t.Fatal(err)
-			}
-			process, err := os.FindProcess(fixture.PID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				_ = process.Kill()
-				_ = process.Release()
-			})
-			if strings.Join(fixture.Args, " ") != "/SILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS" {
-				t.Fatalf("installer args=%q", fixture.Args)
-			}
+			waitForInstaller(t, started, helper, helperDone)
 			select {
 			case <-helperDone:
-				t.Fatalf("helper exited while fixture running: %v", helper.ProcessState)
-			case <-time.After(300 * time.Millisecond):
+				t.Fatalf("helper exited while installer running: %v", helper.ProcessState)
+			case <-time.After(150 * time.Millisecond):
 			}
 			if _, err := os.Stat(setup); err != nil {
-				t.Fatalf("staging removed while fixture running: %v", err)
+				t.Fatalf("staging removed while installer running: %v", err)
 			}
-			if err := os.WriteFile(filepath.Join(root, "release"), nil, 0o600); err != nil {
+			if err := os.WriteFile(release, nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			select {
@@ -155,15 +148,45 @@ func TestInstallerCommandExecutes(t *testing.T) {
 					t.Fatalf("helper failed: %v", helper.ProcessState)
 				}
 			case <-time.After(15 * time.Second):
-				t.Fatal("helper did not exit after fixture finished")
+				t.Fatal("helper did not exit after installer finished")
+			}
+			data, err := os.ReadFile(started)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fixture handoffFixture
+			if err := json.Unmarshal(data, &fixture); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(fixture.Args, " ") != "/SILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS" {
+				t.Fatalf("installer args=%q", fixture.Args)
 			}
 			if _, err := os.Stat(dir); !os.IsNotExist(err) {
 				t.Fatalf("staging not removed: %v", err)
 			}
-			if _, err := os.Stat(started); err != nil {
+			if _, err := os.Stat(release); err != nil {
 				t.Fatalf("cleanup removed data outside staging: %v", err)
 			}
 		})
+	}
+}
+
+func waitForInstaller(t *testing.T, started string, helper *exec.Cmd, helperDone <-chan struct{}) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if _, err := os.Stat(started); err == nil {
+			return
+		}
+		select {
+		case <-helperDone:
+			t.Fatalf("helper exited without executing installer: %v", helper.ProcessState)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("installer did not start")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
