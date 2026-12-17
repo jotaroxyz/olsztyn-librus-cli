@@ -91,7 +91,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
-          $previousTag = git describe --tags --abbrev=0 2>$null
+          $tag = "${{ steps.version.outputs.tag }}"
+          $previousTag = git describe --tags --abbrev=0 --exclude $tag 2>$null
           if ($LASTEXITCODE -eq 0 -and $previousTag) {
             $changes = (git log "$previousTag..HEAD" --no-merges --pretty=format:"- %s (%h)") -join "`n"
             $compare = "https://github.com/${{ github.repository }}/compare/$previousTag...${{ steps.version.outputs.tag }}"
