@@ -229,6 +229,22 @@ func TestGradesCellColorClippingAndPinnedBorders(t *testing.T) {
 	}
 }
 
+func TestGradesDetailsWidthOneEmoji(t *testing.T) {
+	view := newGradesView(gradesForTest("5"), nil, false)
+	view.layout(64)
+	view.selected = 0
+	view.loaded[0] = gradeDetailsResult{details: librus.GradeDetails{Comments: []string{"😀abc"}}}
+	lines := view.details(1)
+	if tail := lines[len(lines)-4:]; !reflect.DeepEqual(tail, []string{"😀", "a", "b", "c"}) {
+		t.Fatalf("wrapped comment tail = %q; want emoji kept whole and each rune advancing", tail)
+	}
+	for _, line := range lines {
+		if strings.ContainsRune(line, '\uFFFD') {
+			t.Fatalf("split surrogate in line %q", line)
+		}
+	}
+}
+
 func TestGradesNoColor(t *testing.T) {
 	for _, value := range []string{"", "1"} {
 		t.Run("NO_COLOR="+value, func(t *testing.T) {

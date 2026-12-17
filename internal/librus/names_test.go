@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"testing"
 )
@@ -21,7 +22,8 @@ func TestCollectCatalog(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		requests []reply
-		rows     string
+		records  []Attendance
+		rows     []string
 		warnings []Warning
 		auth     bool
 	}{
@@ -35,40 +37,88 @@ func TestCollectCatalog(t *testing.T) {
 				{path: subjectsPath, body: `{"Subjects":[{"Id":"7","Name":" Biologia ","Url":"/unexpected"},
 					{"Id":7,"Name":"Biologia"},{"Id":8,"Name":"A"},{"Id":8,"Name":"B"}]}`},
 			},
-			rows: "Biologia",
+			rows: []string{"Biologia"},
 		},
 		{
 			name: "catalog links disagree even if names could agree",
 			requests: []reply{{path: lessonsPath, body: `{"Lessons":[
 				{"Id":10,"Subject":{"Id":7}},{"Id":"10","Subject":{"Id":8}}]}`}},
-			rows: "Nieznany przedmiot (10)", warnings: []Warning{{Kind: WarnUnresolvedNames}},
+			rows: []string{"Nieznany przedmiot (10)"}, warnings: []Warning{{Kind: WarnUnresolvedNames}},
 		},
 		{
 			name:     "catalog names disagree",
 			requests: []reply{linked, {path: subjectsPath, body: `{"Subjects":[{"Id":7,"Name":"A"},{"Id":"7","Name":"B"}]}`}},
-			rows:     "Nieznany przedmiot (10)", warnings: []Warning{{Kind: WarnUnresolvedNames}},
+			rows:     []string{"Nieznany przedmiot (10)"}, warnings: []Warning{{Kind: WarnUnresolvedNames}},
 		},
 		{
 			name:     "missing retained link skips subjects",
 			requests: []reply{{path: lessonsPath, body: `{"Lessons":[{"Id":20,"Subject":{"Id":7}},{"Id":10,"Subject":null}]}`}, fallback},
-			rows:     "Plan",
+			rows:     []string{"Plan"},
 		},
 		{
 			name: "conflicting names within a timetable",
 			requests: []reply{{path: lessonsPath, body: `{"Lessons":[]}`}, {path: week, body: `{"Timetable":{
 				"Monday":[[{"Lesson":{"Id":10},"Subject":{"Name":"A"}}]],
 				"Tuesday":[{"Lesson":{"Id":"10"},"Subject":{"Name":"B"}}]}}`}},
-			rows: "Nieznany przedmiot (10)", warnings: []Warning{{Kind: WarnUnresolvedNames}},
+			rows: []string{"Nieznany przedmiot (10)"}, warnings: []Warning{{Kind: WarnUnresolvedNames}},
 		},
 		{
 			name:     "lessons HTTP failure",
 			requests: []reply{{path: lessonsPath, status: http.StatusServiceUnavailable}, fallback},
-			rows:     "Plan", warnings: []Warning{{Kind: WarnSubjectCatalog}},
+			rows:     []string{"Plan"}, warnings: []Warning{{Kind: WarnSubjectCatalog}},
 		},
 		{
 			name:     "subjects decode failure",
 			requests: []reply{linked, {path: subjectsPath, body: `{"Subjects":{}}`}, fallback},
-			rows:     "Plan", warnings: []Warning{{Kind: WarnSubjectCatalog}},
+			rows:     []string{"Plan"}, warnings: []Warning{{Kind: WarnSubjectCatalog}},
+		},
+		{
+			name: "catalog name wins over fetched timetable fallback",
+			requests: []reply{
+				{path: lessonsPath, body: `{"Lessons":[{"Id":10,"Subject":{"Id":7}},{"Id":20,"Subject":null}]}`},
+				{path: subjectsPath, body: `{"Subjects":[{"Id":7,"Name":"Biologia"}]}`},
+				{path: week, body: `{"Timetable":{"Monday":[
+					{"Lesson":{"Id":10},"Subject":{"Name":"Plan"}},
+					{"Lesson":{"Id":20},"Subject":{"Name":"Historia"}}]}}`},
+			},
+			records: []Attendance{
+				record("1", "2026-11-02", "1", "100", "10"),
+				record("2", "2026-11-02", "2", "100", "20"),
+			},
+			rows: []string{"Biologia", "Historia"},
+		},
+		{
+			name: "catalog link conflict ignores fetched timetable name",
+			requests: []reply{
+				{path: lessonsPath, body: `{"Lessons":[
+					{"Id":10,"Subject":{"Id":7}},{"Id":"10","Subject":{"Id":8}},
+					{"Id":20,"Subject":null}]}`},
+				{path: week, body: `{"Timetable":{"Monday":[
+					{"Lesson":{"Id":10},"Subject":{"Name":"Plan"}},
+					{"Lesson":{"Id":20},"Subject":{"Name":"Historia"}}]}}`},
+			},
+			records: []Attendance{
+				record("1", "2026-11-02", "1", "100", "10"),
+				record("2", "2026-11-02", "2", "100", "20"),
+			},
+			rows:     []string{"Historia", "Nieznany przedmiot (10)"},
+			warnings: []Warning{{Kind: WarnUnresolvedNames}},
+		},
+		{
+			name: "catalog name conflict ignores fetched timetable name",
+			requests: []reply{
+				{path: lessonsPath, body: `{"Lessons":[{"Id":10,"Subject":{"Id":7}},{"Id":20,"Subject":null}]}`},
+				{path: subjectsPath, body: `{"Subjects":[{"Id":7,"Name":"A"},{"Id":"7","Name":"B"}]}`},
+				{path: week, body: `{"Timetable":{"Monday":[
+					{"Lesson":{"Id":10},"Subject":{"Name":"Plan"}},
+					{"Lesson":{"Id":20},"Subject":{"Name":"Historia"}}]}}`},
+			},
+			records: []Attendance{
+				record("1", "2026-11-02", "1", "100", "10"),
+				record("2", "2026-11-02", "2", "100", "20"),
+			},
+			rows:     []string{"Historia", "Nieznany przedmiot (10)"},
+			warnings: []Warning{{Kind: WarnUnresolvedNames}},
 		},
 		{
 			name:     "lessons unauthorized",
@@ -95,7 +145,11 @@ func TestCollectCatalog(t *testing.T) {
 				_, _ = io.WriteString(w, reply.body)
 			}))
 			defer closeServer()
-			report, err := Collect(context.Background(), c, records, 0)
+			input := tc.records
+			if input == nil {
+				input = records
+			}
+			report, err := Collect(context.Background(), c, input, 0)
 			if got := int(calls.Load()); got != len(tc.requests) {
 				t.Errorf("%d requests, want %d", got, len(tc.requests))
 			}
@@ -108,8 +162,12 @@ func TestCollectCatalog(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(report.Rows) != 1 || report.Rows[0] != (Row{Name: tc.rows, Present: 1}) || report.Total.Present != 1 || report.RawCount != 1 {
-				t.Errorf("report = %+v, want one present entry for %s", report, tc.rows)
+			want := make([]Row, len(tc.rows))
+			for i, name := range tc.rows {
+				want[i] = Row{Name: name, Present: 1}
+			}
+			if !slices.Equal(report.Rows, want) || report.Total.Present != len(tc.rows) || report.RawCount != len(tc.rows) {
+				t.Errorf("report = %+v, want %d present entries for %v", report, len(tc.rows), tc.rows)
 			}
 			assertWarnings(t, report.Warnings, tc.warnings)
 		})

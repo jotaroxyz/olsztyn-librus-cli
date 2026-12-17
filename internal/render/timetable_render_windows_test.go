@@ -53,6 +53,24 @@ func TestTimetableWrapAndPartialMetadata(t *testing.T) {
 	}
 }
 
+func TestTimetableWrapWidthOneEmoji(t *testing.T) {
+	for _, tt := range []struct {
+		text string
+		want []string
+	}{
+		{"😀abc", []string{"😀", "a", "b", "c"}},
+		{"😀", []string{"😀"}},
+	} {
+		got := timetableTexts(timetableWrap(tt.text, 1, 0))
+		if !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("wrap(%q, 1)=%q; want %q", tt.text, got, tt.want)
+		}
+		if strings.Join(got, "") != tt.text {
+			t.Errorf("wrap(%q, 1) lost content: %q", tt.text, got)
+		}
+	}
+}
+
 func TestTimetableSpanEncoding(t *testing.T) {
 	span := timetableSpan{text: "  Język 😀  ", color: timetableColor{bg: 0x1234ab, fg: 0xffffff}}
 	want := "\x1b[48;2;18;52;171m\x1b[38;2;255;255;255m  Język 😀  \x1b[0m"

@@ -269,10 +269,16 @@ func (v *gradesView) details(width int) []string {
 			if chars[end-1] >= 0xd800 && chars[end-1] <= 0xdbff {
 				end--
 			}
+			if end == 0 {
+				// Keep the surrogate pair together; width 1 must still advance.
+				end = min(width+1, len(chars))
+			}
 			lines = append(lines, string(utf16.Decode(chars[:end])))
 			chars = chars[end:]
 		}
-		lines = append(lines, string(utf16.Decode(chars)))
+		if len(chars) > 0 || len(text) == 0 {
+			lines = append(lines, string(utf16.Decode(chars)))
+		}
 	}
 	return lines
 }

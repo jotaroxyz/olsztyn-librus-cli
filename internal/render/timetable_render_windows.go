@@ -192,7 +192,11 @@ func timetableWrap(text string, width, strike int) []timetableLine {
 		if chars[end-1] >= 0xd800 && chars[end-1] <= 0xdbff {
 			end--
 		}
-		for i := end; i > 0; i-- {
+		if end == 0 {
+			// Keep the surrogate pair together; width 1 must still advance.
+			end = min(width+1, len(chars))
+		}
+		for i := min(end, len(chars)-1); i > 0; i-- {
 			if chars[i] == ' ' {
 				end = i
 				break
@@ -206,7 +210,10 @@ func timetableWrap(text string, width, strike int) []timetableLine {
 			strike = max(0, strike-1)
 		}
 	}
-	return append(lines, timetableLine{text: string(utf16.Decode(chars)), strike: strike})
+	if len(lines) == 0 || len(chars) > 0 {
+		lines = append(lines, timetableLine{text: string(utf16.Decode(chars)), strike: strike})
+	}
+	return lines
 }
 
 func (v *timetableView) handle(event consoleInput, width, height int) (bool, bool) {
