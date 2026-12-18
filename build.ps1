@@ -29,6 +29,10 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 New-Item -ItemType Directory -Force -Path dist | Out-Null
+& $go run github.com/tc-hib/go-winres@v0.3.3 make --in installer/winres.json --arch amd64 --out rsrc --product-version $version --file-version $version
+if ($LASTEXITCODE -ne 0) {
+    throw "go-winres failed"
+}
 & $go build -trimpath -ldflags "-s -w -X librus/internal/version.Version=$version" -o dist\librus.exe .
 if ($LASTEXITCODE -ne 0) {
     throw "go build failed"
