@@ -4,6 +4,7 @@ name: Push
 
 on:
   push:
+    branches: ['**']
 
 permissions: {}
 
