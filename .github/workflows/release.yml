@@ -2,7 +2,7 @@ name: Release
 
 # RELEASE_TOKEN must be a PAT owned by jotaroxyz with Contents: Read and write.
 # Using github.token would author releases as github-actions[bot].
-# Optional Discord ping: secrets DISCORD_WEBHOOK_URL and DISCORD_ROLE_ID.
+# Optional Discord ping: secrets DISCORD_RELEASE_HOOK and DISCORD_ROLE_ID.
 # The role must allow anyone to @mention it, otherwise Discord drops the ping.
 
 on:
@@ -119,13 +119,13 @@ jobs:
         if: steps.version.outputs.release == 'true'
         shell: pwsh
         env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_RELEASE_HOOK: ${{ secrets.DISCORD_RELEASE_HOOK }}
           DISCORD_ROLE_ID: ${{ secrets.DISCORD_ROLE_ID }}
           RELEASE_NOTES: ${{ steps.create-release.outputs.release_notes }}
           GITHUB_ACTOR: ${{ github.actor }}
         run: |
-          if (-not $env:DISCORD_WEBHOOK_URL) {
-            Write-Host "Brak sekretu DISCORD_WEBHOOK_URL; pomijam powiadomienie Discord."
+          if (-not $env:DISCORD_RELEASE_HOOK) {
+            Write-Host "Brak sekretu DISCORD_RELEASE_HOOK; pomijam powiadomienie Discord."
             exit 0
           }
           $tag = "${{ steps.version.outputs.tag }}"
@@ -159,8 +159,9 @@ jobs:
             fields = @()
           }
           if ($releaseNotes) { $embed.description = $releaseNotes }
+          $username = "GitHub / $($repo.Split('/')[1])"
           $payload = [ordered]@{
-            username = "GitHub"
+            username = $username
             avatar_url = $githubLogoUrl
             embeds = @($embed)
             allowed_mentions = @{ parse = $parse }
@@ -168,7 +169,7 @@ jobs:
           if ($mention) { $payload.content = $mention }
           $json = $payload | ConvertTo-Json -Depth 5 -Compress
           try {
-            Invoke-RestMethod -Method Post -Uri $env:DISCORD_WEBHOOK_URL `
+            Invoke-RestMethod -Method Post -Uri $env:DISCORD_RELEASE_HOOK `
               -Body ([System.Text.Encoding]::UTF8.GetBytes($json)) `
               -ContentType 'application/json' | Out-Null
             Write-Host "Powiadomienie Discord wysłane."
