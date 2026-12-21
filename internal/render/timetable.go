@@ -21,6 +21,7 @@ var planWeekdays = [...]string{
 
 func Timetable(w io.Writer, days []librus.PlanDay) error {
 	var b strings.Builder
+	subjects := timetableEventSubjects(days)
 	b.WriteString("Plan lekcji\n")
 	if len(days) == 0 {
 		b.WriteString("Brak lekcji.\n")
@@ -42,7 +43,7 @@ func Timetable(w io.Writer, days []librus.PlanDay) error {
 		for _, event := range day.UnmatchedEvents {
 			empty = false
 			text := timetableEventText(event)
-			if subject := timetableEventSubject(event, days); subject != "" {
+			if subject := timetableEventSubject(event, subjects); subject != "" {
 				text = subject + " · " + text
 			}
 			fmt.Fprintf(&b, "  %s\n", text)
@@ -75,26 +76,31 @@ func timetableEventText(event librus.PlanEvent) string {
 	return strings.Join(parts, " · ")
 }
 
-func timetableEventSubject(event librus.PlanEvent, days []librus.PlanDay) string {
-	if strings.TrimSpace(string(event.SubjectID)) == "" {
-		return ""
-	}
-	var subject string
+func timetableEventSubjects(days []librus.PlanDay) map[librus.FlexID]string {
+	subjects := map[librus.FlexID]string{}
 	for _, day := range days {
 		for _, slot := range day.Slots {
 			for _, lesson := range slot {
 				name := schoolText(lesson.Subject)
-				if lesson.SubjectID != event.SubjectID || name == "" {
+				if name == "" {
 					continue
 				}
-				if subject != "" && subject != name {
-					return ""
+				if current, ok := subjects[lesson.SubjectID]; !ok {
+					subjects[lesson.SubjectID] = name
+				} else if current != name {
+					subjects[lesson.SubjectID] = ""
 				}
-				subject = name
 			}
 		}
 	}
-	return subject
+	return subjects
+}
+
+func timetableEventSubject(event librus.PlanEvent, subjects map[librus.FlexID]string) string {
+	if strings.TrimSpace(string(event.SubjectID)) == "" {
+		return ""
+	}
+	return subjects[event.SubjectID]
 }
 
 func timetableEventWarning(days []librus.PlanDay) string {

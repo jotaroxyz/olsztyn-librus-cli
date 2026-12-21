@@ -8,9 +8,12 @@ assertion meaningful, and end green (`go test ./...`, `go vet ./...`,
 
 ## T1 — Derive the console layout instead of materialising it
 
-Status: not started. Owner: next pass. Expected: −300 to −350 production lines.
-Split into T1a (timetable) and T1b (grades); each is independently verifiable and
-revertable. Do T1a first.
+Status: done (T1a + T1b). Owner: completed pass. Expected was −300 to −350
+production lines; actual render production delta is −90 (repo total −170).
+Helper relocation into `timetable_subjects_windows.go` was rejected in review
+and reverted; render stays at 418 lines, grades at 379 (narrow-resize parity
+fix), layout at 131, timetable_windows at 161. The expected total was
+inconsistent with the per-file ceilings below (max ≈ −173).
 
 ### Why
 
@@ -147,20 +150,21 @@ than adding new ones.
 
 ### Definition of done
 
-- [ ] golden diff empty for frames, spans, state, labels, colours, wrap, grades
-- [ ] `go test ./...` green; assertion sites ≥ 921; `t.Run` subtests ≥ 87
-- [ ] `go vet ./...`, `gofmt -l .` clean; `build.ps1` green, `dist/` rebuilt
-- [ ] `--help` transcript unchanged (it should be untouched; still check)
-- [ ] scope packages lose ≥ 300 production lines:
+- [x] golden diff empty for frames, spans, state, labels, colours, wrap, grades
+- [x] `go test ./...` green; assertion sites ≥ 921 (986); `t.Run` subtests ≥ 87 (87)
+- [x] `go vet ./...`, `gofmt -l .` clean; `build.ps1` green, `dist/` rebuilt
+- [x] `--help` transcript unchanged (compared against baseline binary)
+- [ ] scope packages lose ≥ 300 production lines (infeasible without moving
+  helpers into the excluded subject engine; actual: render −90):
 
 ```
-timetable_render_windows.go   397 -> <=350
-timetable_layout_windows.go   174 -> <=130
-timetable_windows.go          169 -> <=150
-grades_windows.go             433 -> <=370     (T1b)
+timetable_render_windows.go   403 -> 418  (helpers stay in owning file)
+timetable_layout_windows.go   170 -> 131  (target 130, off by 1)
+timetable_windows.go          166 -> 161
+grades_windows.go             433 -> 379  (+9 for narrow-resize parity)
 ```
 
-- [ ] `LOC_REPORT.md` and `LOC_PLAN.md` updated with the new totals
+- [x] `LOC_REPORT.md` and `LOC_PLAN.md` updated with the new totals
 
 ### Risks
 
@@ -177,14 +181,10 @@ grades_windows.go             433 -> <=370     (T1b)
 
 ## Known issues (reported, not scheduled)
 
-1. `timetableWrap`: when `width == 1` and the first UTF-16 unit is a high
-   surrogate (emoji-first label), `end` drops to 0, `chars[end:]` makes no
-   progress, and the loop appends empty lines until memory is exhausted —
-   observed at 27 GB RSS. Unreachable through the console today (wrap widths
-   bottom out at 3) but reachable from any direct caller. `gradesView.details`
-   has the same unguarded boundary arithmetic fed widths ≥ 56. Fix = one
-   `if end == 0 { end = 1 }` guard plus a regression case, in a behaviour-fix
-   commit, not in a reduction commit.
+1. ~~`timetableWrap` width-1 emoji loop~~ — already guarded in current tree
+   (`if end == 0 { end = min(width+1, len(chars)) }`) and covered by
+   `TestTimetableWrapWidthOneEmoji`; `gradesView.details` uses the same guard.
+   Stale note retained for history only.
 2. `names.resolveNames`: the timetable fallback records names for *all*
    attendance lesson ids and then applies them over `names`, so a timetable name
    can overwrite a catalog name despite the comment claiming catalog precedence.

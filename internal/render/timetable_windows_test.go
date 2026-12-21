@@ -44,6 +44,173 @@ func timetableFrameText(frame consoleFrame) string {
 	return strings.Join(lines, "\n")
 }
 
+type timetableFrameTextBlock struct {
+	col, firstRow, lastRow int
+	lines                  []string
+}
+
+func timetableFrameDayAreas(frame consoleFrame) [][2]int {
+	var bounds []int
+	for x := 0; x < frame.width; x++ {
+		switch frame.cells[2*frame.width+x].char {
+		case '┌', '┬', '┐':
+			bounds = append(bounds, x)
+		}
+	}
+	var days [][2]int
+	for i := 0; i+1 < len(bounds); i++ {
+		days = append(days, [2]int{bounds[i] + 1, bounds[i+1] - bounds[i] - 1})
+	}
+	return days
+}
+
+func timetableFrameAreaRow(frame consoleFrame, x, width, y int) []uint16 {
+	cells := make([]uint16, width)
+	for i := range cells {
+		cells[i] = frame.cells[y*frame.width+x+i].char
+	}
+	return cells
+}
+
+func timetableFrameSegments(cells []uint16) []timetableFrameSegment {
+	var segments []timetableFrameSegment
+	space := func(c uint16) bool { return c == ' ' || c == '▶' || c == '◀' }
+	for i := 0; i < len(cells); {
+		for i < len(cells) && space(cells[i]) {
+			i++
+		}
+		if i >= len(cells) {
+			break
+		}
+		start, end := i, i
+		for end < len(cells) {
+			if !space(cells[end]) {
+				end++
+				continue
+			}
+			j := end
+			for j < len(cells) && space(cells[j]) {
+				j++
+			}
+			if j-end >= 2 || j >= len(cells) {
+				break
+			}
+			end = j
+		}
+		text := strings.TrimRight(string(utf16.Decode(cells[start:end])), " ")
+		if text != "" {
+			segments = append(segments, timetableFrameSegment{col: start, text: text})
+		}
+		i = end
+	}
+	return segments
+}
+
+type timetableFrameSegment struct {
+	col  int
+	text string
+}
+
+func timetableFrameBlocks(rows [][]uint16) []timetableFrameTextBlock {
+	var blocks []timetableFrameTextBlock
+	active := map[int]int{}
+	for row, cells := range rows {
+		next := map[int]int{}
+		for _, segment := range timetableFrameSegments(cells) {
+			if index, ok := active[segment.col]; ok && blocks[index].lastRow == row-1 {
+				blocks[index].lines = append(blocks[index].lines, segment.text)
+				blocks[index].lastRow = row
+				next[segment.col] = index
+				continue
+			}
+			blocks = append(blocks, timetableFrameTextBlock{col: segment.col, firstRow: row, lastRow: row, lines: []string{segment.text}})
+			next[segment.col] = len(blocks) - 1
+		}
+		active = next
+	}
+	return blocks
+}
+
+func timetableBlockText(block timetableFrameTextBlock) string {
+	return strings.ReplaceAll(strings.Join(block.lines, ""), " ", "")
+}
+
+func timetableVisibleDayRows(frame consoleFrame, day int) [][]uint16 {
+	areas := timetableFrameDayAreas(frame)
+	area := areas[day]
+	var rows [][]uint16
+	for y := 6; y < frame.height-4; y++ {
+		rows = append(rows, timetableFrameAreaRow(frame, area[0], area[1], y))
+	}
+	return rows
+}
+
+func timetableVisibleDayBlocks(frame consoleFrame, day int) []timetableFrameTextBlock {
+	return timetableFrameBlocks(timetableVisibleDayRows(frame, day))
+}
+
+func timetableScrolledDayAreas(t *testing.T, view *timetableView, width, height int) [][][]uint16 {
+	t.Helper()
+	previous := view.offset
+	defer func() { view.offset = previous }()
+	view.offset = 0
+	frame := view.draw(width, height)
+	areas := timetableFrameDayAreas(frame)
+	result := make([][][]uint16, len(areas))
+	for day := range areas {
+		result[day] = make([][]uint16, view.total)
+	}
+	visible := height - 10
+	for offset := 0; offset <= max(0, view.total-visible); offset++ {
+		view.offset = offset
+		frame = view.draw(width, height)
+		for row := 6; row < height-4; row++ {
+			contentRow := row - 6 + offset
+			if contentRow < 0 || contentRow >= view.total {
+				continue
+			}
+			for day, area := range areas {
+				result[day][contentRow] = timetableFrameAreaRow(frame, area[0], area[1], row)
+			}
+		}
+	}
+	return result
+}
+
+func timetableBlockWithText(blocks []timetableFrameTextBlock, text string) (timetableFrameTextBlock, bool) {
+	for _, block := range blocks {
+		if timetableBlockText(block) == text {
+			return block, true
+		}
+	}
+	return timetableFrameTextBlock{}, false
+}
+
+func timetableFrameFocusInDay(frame consoleFrame, day int) (int, int, int) {
+	areas := timetableFrameDayAreas(frame)
+	area := areas[day]
+	for y := 6; y < frame.height-4; y++ {
+		left, right := timetableFrameFocus(timetableFrameAreaRow(frame, area[0], area[1], y))
+		if left >= 0 || right >= 0 {
+			return y, left, right
+		}
+	}
+	return -1, -1, -1
+}
+
+func timetableFrameFocus(row []uint16) (int, int) {
+	left, right := -1, -1
+	for col, char := range row {
+		switch char {
+		case '▶':
+			left = col
+		case '◀':
+			right = col
+		}
+	}
+	return left, right
+}
+
 func timetableWeek() []librus.PlanDay {
 	monday := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
 	days := make([]librus.PlanDay, 7)
@@ -80,14 +247,39 @@ func checkTimetableSpans(t *testing.T, view *timetableView, frame consoleFrame) 
 	if frame.width < view.minWidth() || frame.height < 14 {
 		return
 	}
+	type box struct{ x, y, width, height int }
+	boxes := make([]box, 0, len(view.items)+len(view.page()))
+	for _, item := range view.items {
+		boxes = append(boxes, box{item.x, item.y, item.width, item.height})
+	}
+	probe := *view
+	probe.offset = 0
+	probeFrame := probe.draw(frame.width, frame.height)
+	areas := timetableFrameDayAreas(probeFrame)
+	occupied := make([]bool, len(view.page()))
+	for _, item := range view.items {
+		occupied[item.day] = true
+	}
+	for day := range view.page() {
+		if occupied[day] {
+			continue
+		}
+		blocks := timetableVisibleDayBlocks(probeFrame, day)
+		if len(blocks) != 1 {
+			t.Fatalf("empty day %d placeholder=%#v; want one block", day, blocks)
+		}
+		block := blocks[0]
+		area := areas[day]
+		boxes = append(boxes, box{x: area[0] + 1, y: block.firstRow - 1, width: area[1] - 2, height: block.lastRow - block.firstRow + 3})
+	}
 	total := 0
-	for i, block := range view.blocks {
+	for i, block := range boxes {
 		start := max(6, 6+block.y-view.offset)
-		end := min(frame.height-4, 6+block.y+len(block.lines)+2-view.offset)
+		end := min(frame.height-4, 6+block.y+block.height-view.offset)
 		for y := start; y < end; y++ {
 			for side, x := range []int{block.x - 1, block.x + block.width} {
 				want := consoleChar{char: ' ', attributes: 0x07}
-				if len(view.cards) > 0 && i == view.cards[view.selected] && y == (start+end-1)/2 {
+				if len(view.items) > 0 && i == view.selected && y == (start+end-1)/2 {
 					want = consoleChar{char: []uint16{'▶', '◀'}[side], attributes: 0x0b}
 					if _, noColor := os.LookupEnv("NO_COLOR"); noColor {
 						want.attributes = 0x0f
@@ -106,12 +298,12 @@ func checkTimetableSpans(t *testing.T, view *timetableView, frame consoleFrame) 
 				t.Fatal("side margins damaged the grid")
 			}
 		}
-		total = max(total, block.y+len(block.lines)+2)
-		if i == 0 || view.blocks[i-1].x != block.x {
+		total = max(total, block.y+block.height)
+		if i == 0 || boxes[i-1].x != block.x {
 			continue
 		}
-		previous := view.blocks[i-1]
-		gap := previous.y + len(previous.lines) + 2
+		previous := boxes[i-1]
+		gap := previous.y + previous.height
 		if block.y != gap+1 {
 			t.Fatalf("blocks lack one external gap: previous=%#v next=%#v", previous, block)
 		}
@@ -246,8 +438,8 @@ func TestTimetableViewAsyncWindowNavigation(t *testing.T) {
 		t.Fatalf("successful load did not reset view state: %#v", view)
 	}
 	frame := view.draw(100, 24)
-	if len(view.blocks) == 0 || view.blocks[0].subject != "Nowy przedmiot" || view.colors["Nowy przedmiot"].bg == 0 {
-		t.Fatalf("replacement was not laid out at same size: %#v", view.blocks)
+	if len(view.items) == 0 || view.items[0].subject != "Nowy przedmiot" || view.colors["Nowy przedmiot"].bg == 0 {
+		t.Fatalf("replacement was not laid out at same size: %#v", view.items)
 	}
 	if text := timetableFrameText(frame); !strings.Contains(text, "09.11–11.11.2026") || !strings.Contains(text, "E: następny tydzień") {
 		t.Fatalf("missing interval or navigation guidance: %q", text)

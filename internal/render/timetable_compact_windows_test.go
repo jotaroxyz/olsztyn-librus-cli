@@ -60,17 +60,20 @@ func TestTimetableSplitLessonKeepsCompactStrikeAndFullDetails(t *testing.T) {
 				Events: []librus.PlanEvent{{Category: "Sprawdzian"}},
 			}}}
 			view := &timetableView{days: days}
-			view.draw(width, 40)
-			block := view.blocks[view.cards[0]]
-			if got := strings.ReplaceAll(strings.Join(timetableTexts(block.lines), ""), " ", ""); got != "Matemat08:00-" {
-				t.Fatalf("split lesson = %q", got)
+			frame := view.draw(width, 40)
+			blocks := timetableVisibleDayBlocks(frame, 0)
+			if _, ok := timetableBlockWithText(blocks, "Matemat08:00-"); !ok {
+				t.Fatalf("split lesson blocks=%#v; want Matemat08:00-", blocks)
 			}
 			var struck strings.Builder
 			for _, span := range view.spans {
-				if span.x != block.x || span.strikeEnd <= span.strikeStart {
+				if span.strikeEnd <= span.strikeStart {
 					continue
 				}
 				chars := utf16.Encode([]rune(span.text))
+				if span.strikeStart != 1 || span.strikeEnd >= len(chars) {
+					t.Fatalf("strike leaked outside content: %#v", span)
+				}
 				struck.WriteString(string(utf16.Decode(chars[span.strikeStart:span.strikeEnd])))
 			}
 			if struck.String() != "Matemat" {

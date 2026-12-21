@@ -31,29 +31,26 @@ var fetchErrorMessages = []errorMessage{
 	{librus.ErrSchoolCalendar, "Brak poprawnego kalendarza roku szkolnego dla Twojej klasy."},
 }
 
-func reportSessionError(errOut io.Writer, err error) int {
-	for _, message := range sessionErrorMessages {
+func reportMapped(errOut io.Writer, err error, messages []errorMessage, fallbackFormat string) int {
+	for _, message := range messages {
 		if errors.Is(err, message.target) {
 			fmt.Fprintln(errOut, message.text)
 			return 1
 		}
 	}
-	fmt.Fprintf(errOut, "Nie można odczytać sesji: %v\nUruchom: librus login.\n", err)
+	fmt.Fprintf(errOut, fallbackFormat, err)
 	return 1
+}
+
+func reportSessionError(errOut io.Writer, err error) int {
+	return reportMapped(errOut, err, sessionErrorMessages, "Nie można odczytać sesji: %v\nUruchom: librus login.\n")
 }
 
 func reportError(errOut io.Writer, err error) int {
 	if errors.Is(err, context.Canceled) {
 		return ExitInterrupted
 	}
-	for _, message := range fetchErrorMessages {
-		if errors.Is(err, message.target) {
-			fmt.Fprintln(errOut, message.text)
-			return 1
-		}
-	}
-	fmt.Fprintln(errOut, "Błąd pobierania danych:", err)
-	return 1
+	return reportMapped(errOut, err, fetchErrorMessages, "Błąd pobierania danych: %v\n")
 }
 
 func reportRenderError(errOut io.Writer, err error) int {
@@ -65,6 +62,5 @@ func reportRenderError(errOut io.Writer, err error) int {
 }
 
 func missingDependency(errOut io.Writer, what string) int {
-	fmt.Fprintf(errOut, "Błąd: brak konfiguracji: %s.\n", what)
-	return 1
+	return fail(errOut, "brak konfiguracji: "+what+".", nil)
 }

@@ -85,7 +85,14 @@ func runTimetableCmd(cmd commandDescriptor, ctx context.Context, deps Deps, args
 	if code != 0 {
 		return code
 	}
-	if !dateSpecified {
+	var year *librus.SchoolYear
+	if dateSpecified {
+		var err error
+		year, err = client.SchoolYear(ctx)
+		if err != nil {
+			return reportError(errOut, err)
+		}
+	} else {
 		if deps.Now == nil {
 			return missingDependency(errOut, "zegar")
 		}
@@ -96,15 +103,6 @@ func runTimetableCmd(cmd commandDescriptor, ctx context.Context, deps Deps, args
 		first = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, warsaw)
 		last = first
 	}
-
-	var year *librus.SchoolYear
-	if dateSpecified {
-		var err error
-		year, err = client.SchoolYear(ctx)
-		if err != nil {
-			return reportError(errOut, err)
-		}
-	}
 	load := func(ctx context.Context, from, to time.Time) ([]librus.PlanDay, error) {
 		return loadTimetable(ctx, client, year, from, to, !dateSpecified && !*tomorrow)
 	}
@@ -112,11 +110,7 @@ func runTimetableCmd(cmd commandDescriptor, ctx context.Context, deps Deps, args
 	return finishSchool(ctx, errOut, err, func() error { return render.TimetableView(ctx, deps.stdin(), out, days, load) })
 }
 
-func runExams(cmd commandDescriptor, ctx context.Context, deps Deps, args []string, out, errOut io.Writer) int {
-	if done, code := parseFlags(commandFlags(cmd.name), args, cmd.usage, out, errOut); done {
-		return code
-	}
-
+func runExams(_ commandDescriptor, ctx context.Context, deps Deps, _ []string, out, errOut io.Writer) int {
 	client, code := authClient(ctx, deps, errOut)
 	if code != 0 {
 		return code
@@ -132,11 +126,7 @@ func runExams(cmd commandDescriptor, ctx context.Context, deps Deps, args []stri
 	return finishSchool(ctx, errOut, err, func() error { return render.Exams(out, items) })
 }
 
-func runHomework(cmd commandDescriptor, ctx context.Context, deps Deps, args []string, out, errOut io.Writer) int {
-	if done, code := parseFlags(commandFlags(cmd.name), args, cmd.usage, out, errOut); done {
-		return code
-	}
-
+func runHomework(_ commandDescriptor, ctx context.Context, deps Deps, _ []string, out, errOut io.Writer) int {
 	client, code := authClient(ctx, deps, errOut)
 	if code != 0 {
 		return code

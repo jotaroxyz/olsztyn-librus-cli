@@ -47,54 +47,202 @@ func TestTimetableEventSplitGeometry(t *testing.T) {
 					days = days[:1]
 				}
 				view := &timetableView{days: days}
-				view.draw(width, 40)
-				lesson := view.blocks[view.cards[0]]
-				first, second, third := view.blocks[view.cards[1]], view.blocks[view.cards[2]], view.blocks[view.cards[3]]
-				if first.x-lesson.x-lesson.width != 2 || first.y != lesson.y || first.lane != 1 || lesson.lane != 0 ||
-					first.width < lesson.width || first.width-lesson.width > 1 || first.group != lesson.group {
-					t.Fatalf("bad split: lesson=%#v event=%#v", lesson, first)
+				frame := view.draw(width, 40)
+				wantItems := 11
+				if single {
+					wantItems = 8
 				}
-				if second.y != first.y+len(first.lines)+3 || third.y != second.y+len(second.lines)+3 ||
-					lesson.y+len(lesson.lines) != third.y+len(third.lines) {
-					t.Fatal("events are not stacked or lesson does not cover the whole group")
+				if len(view.items) != wantItems {
+					t.Fatalf("items=%d; want %d", len(view.items), wantItems)
 				}
-				next := view.blocks[view.cards[4]]
-				if next.y != lesson.y+len(lesson.lines)+3 || next.width != lesson.width+first.width+2 || next.x != lesson.x {
-					t.Fatalf("next lesson overlaps the split group or lost full width: %#v", next)
+				areas := timetableScrolledDayAreas(t, view, width, 40)
+				dayBlocks := make([][]timetableFrameTextBlock, len(areas))
+				for day := range areas {
+					dayBlocks[day] = timetableFrameBlocks(areas[day])
 				}
-				standalone := view.blocks[view.cards[7]]
-				if standalone.event == nil || standalone.width != next.width || standalone.x != next.x || standalone.lane != 0 ||
-					standalone.display.lesson.Subject != "" || standalone.subject != "Biologia" {
-					t.Fatalf("unmatched event was attached to a lesson or lost full width: %#v", standalone)
+				day0 := areas[0]
+				day0Blocks := dayBlocks[0]
+				blockWidth := len(day0[0]) - 2
+				lessonWidth := (blockWidth - 2) / 2
+				eventCol := lessonWidth + 4
+				biologi, ok := timetableBlockWithText(day0Blocks, "Biologi08:00-")
+				if !ok || biologi.col != 2 {
+					t.Fatalf("lesson lane=%#v; want Biologi08:00- at left lane", day0Blocks)
 				}
-				for _, index := range view.cards {
-					block := view.blocks[index]
-					for _, line := range block.lines {
-						if len(utf16.Encode([]rune(line.text))) > block.width-2 {
-							t.Fatalf("line overflows width=%d: %q", block.width, line.text)
+				categories := []string{
+					strings.ReplaceAll(timetableEventCategory(days[0].Slots[0][0].Events[0]), " ", ""),
+					strings.ReplaceAll(timetableEventCategory(days[0].Slots[0][0].Events[1]), " ", ""),
+					strings.ReplaceAll(timetableEventCategory(days[0].Slots[0][0].Events[2]), " ", ""),
+				}
+				events := make([]timetableFrameTextBlock, 3)
+				for i, want := range categories {
+					block, ok := timetableBlockWithText(day0Blocks, want)
+					if !ok || block.col != eventCol {
+						t.Fatalf("event %d block=%#v ok=%v; want %q in right lane col=%d", i, block, ok, want, eventCol)
+					}
+					events[i] = block
+				}
+				if biologi.firstRow != events[0].firstRow || events[1].firstRow != events[0].lastRow+4 || events[2].firstRow != events[1].lastRow+4 {
+					t.Fatalf("split stack: lesson=%#v events=%#v", biologi, events)
+				}
+				groupLast := max(biologi.lastRow, events[2].lastRow)
+				fizyka, ok := timetableBlockWithText(day0Blocks, "Fizyka")
+				if !ok || fizyka.col != biologi.col || fizyka.firstRow != groupLast+4 {
+					t.Fatalf("next lesson=%#v ok=%v; want full-width below group last=%d", fizyka, ok, groupLast)
+				}
+				chemia, ok := timetableBlockWithText(day0Blocks, "Chemia")
+				if !ok || chemia.col != biologi.col || chemia.firstRow != fizyka.lastRow+4 {
+					t.Fatalf("second split lesson=%#v ok=%v", chemia, ok)
+				}
+				zadanie, ok := timetableBlockWithText(day0Blocks, "Zadanie")
+				if !ok || zadanie.col != eventCol || zadanie.firstRow != chemia.firstRow {
+					t.Fatalf("second event=%#v ok=%v", zadanie, ok)
+				}
+				chemLast := max(chemia.lastRow, zadanie.lastRow)
+				wycieczka, ok := timetableBlockWithText(day0Blocks, "Wycieczka")
+				if !ok || wycieczka.col != biologi.col || wycieczka.firstRow != chemLast+4 {
+					t.Fatalf("standalone event=%#v ok=%v; want full-width below group last=%d", wycieczka, ok, chemLast)
+				}
+				if view.total != wycieczka.lastRow+2 {
+					t.Fatalf("total=%d; want standalone event bottom=%d", view.total, wycieczka.lastRow+2)
+				}
+				standalone := view.items[7]
+				if standalone.event == nil || standalone.display.lesson.Subject != "" || standalone.subject != "Biologia" {
+					t.Fatalf("unmatched event attached to a lesson or lost subject: %#v", standalone)
+				}
+				if single {
+					if _, ok := timetableBlockWithText(day0Blocks, "Konkurs"); ok {
+						t.Fatal("fixture unexpectedly rendered Friday in single-day mode")
+					}
+				} else {
+					day2Blocks := dayBlocks[2]
+					area2 := areas[2]
+					blockWidth2 := len(area2[0]) - 2
+					lessonWidth2 := (blockWidth2 - 2) / 2
+					eventCol2 := lessonWidth2 + 4
+					historia, ok := timetableBlockWithText(day2Blocks, "Histori")
+					if !ok || historia.col != 2 {
+						t.Fatalf("Wednesday lesson=%#v ok=%v", historia, ok)
+					}
+					testEvent, ok := timetableBlockWithText(day2Blocks, "Test")
+					if !ok || testEvent.col != eventCol2 || testEvent.firstRow != historia.firstRow {
+						t.Fatalf("Wednesday event=%#v ok=%v; want right lane col=%d", testEvent, ok, eventCol2)
+					}
+					konkurs, ok := timetableBlockWithText(dayBlocks[4], "Konkurs")
+					if !ok || konkurs.col != 2 {
+						t.Fatalf("Friday unmatched event=%#v ok=%v; want full-width left col", konkurs, ok)
+					}
+				}
+				eventCount := 0
+				for _, item := range view.items {
+					if item.event == nil {
+						continue
+					}
+					eventCount++
+					want := strings.ReplaceAll(timetableEventCategory(*item.event), " ", "")
+					if _, ok := timetableBlockWithText(dayBlocks[item.day], want); !ok {
+						t.Fatalf("event category %q missing or altered in day %d frame blocks %#v", want, item.day, dayBlocks[item.day])
+					}
+				}
+				if eventCount == 0 {
+					t.Fatal("fixture lost all events")
+				}
+				for day, blocks := range dayBlocks {
+					area := areas[day]
+					blockWidth := len(area[0]) - 2
+					lessonWidth := (blockWidth - 2) / 2
+					eventWidth := blockWidth - lessonWidth - 2
+					eventCol := lessonWidth + 4
+					for _, block := range blocks {
+						wrap := blockWidth - 2
+						if block.col == eventCol {
+							wrap = eventWidth - 2
 						}
-						for _, r := range line.text {
-							if unicode.IsControl(r) || r == unicode.ReplacementChar {
-								t.Fatalf("unsafe line: %q", line.text)
+						if block.col == 2 {
+							for _, other := range blocks {
+								if other.col == eventCol && other.firstRow == block.firstRow {
+									wrap = lessonWidth - 2
+									break
+								}
+							}
+						}
+						for _, line := range block.lines {
+							if len(utf16.Encode([]rune(line))) > wrap || strings.ContainsRune(line, '…') {
+								t.Fatalf("day %d line overflows wrap=%d or clipped: %q", day, wrap, line)
+							}
+							for _, r := range line {
+								if unicode.IsControl(r) || r == unicode.ReplacementChar {
+									t.Fatalf("day %d unsafe line: %q", day, line)
+								}
 							}
 						}
 					}
-					if block.event != nil {
-						got := strings.ReplaceAll(strings.Join(timetableTexts(block.lines), ""), " ", "")
-						want := strings.ReplaceAll(timetableEventCategory(*block.event), " ", "")
-						if got != want {
-							t.Fatalf("category abbreviated or clipped: %q; want %q", got, want)
+					for i, block := range blocks {
+						for j := i + 1; j < len(blocks); j++ {
+							other := blocks[j]
+							if block.firstRow <= other.lastRow && other.firstRow <= block.lastRow {
+								left, right := block, other
+								if left.col > right.col {
+									left, right = right, left
+								}
+								if left.col != 2 || right.col != eventCol {
+									t.Fatalf("day %d blocks overlap without lane separation: %#v / %#v", day, block, other)
+								}
+							}
 						}
 					}
-					for _, otherIndex := range view.cards {
-						other := view.blocks[otherIndex]
-						if index == otherIndex {
-							continue
+					for _, cells := range area {
+						segments := timetableFrameSegments(cells)
+						if len(segments) > 2 {
+							t.Fatalf("day %d row has %d rendered segments: %#v", day, len(segments), segments)
 						}
-						if block.x-1 <= other.x+other.width && other.x-1 <= block.x+block.width &&
-							block.y < other.y+len(other.lines)+2 && other.y < block.y+len(block.lines)+2 {
-							t.Fatalf("cards or focus markers overlap: %#v / %#v", block, other)
+						if len(segments) == 2 && segments[1].col-(segments[0].col+len(utf16.Encode([]rune(segments[0].text)))) < 2 {
+							t.Fatalf("day %d rendered lanes overlap or touch: %#v", day, segments)
 						}
+					}
+				}
+				focusY, focusLeft, focusRight := timetableFrameFocusInDay(frame, 0)
+				if focusY != 6+(groupLast+1)/2 || focusLeft != 0 || focusRight != lessonWidth+1 {
+					t.Fatalf("lesson focus y=%d cols=%d/%d; want y=%d cols=0/%d for group last=%d", focusY, focusLeft, focusRight, 6+(groupLast+1)/2, lessonWidth+1, groupLast)
+				}
+				view.selected = 1
+				frame = view.draw(width, 40)
+				focusY, focusLeft, focusRight = timetableFrameFocusInDay(frame, 0)
+				if focusY != 6+(events[0].firstRow+events[0].lastRow)/2 || focusLeft != lessonWidth+2 || focusRight != len(day0[0])-1 {
+					t.Fatalf("event focus y=%d cols=%d/%d; want y=%d cols=%d/%d for event lane", focusY, focusLeft, focusRight, 6+(events[0].firstRow+events[0].lastRow)/2, lessonWidth+2, len(day0[0])-1)
+				}
+				view.selected = 0
+				if quit, changed := view.handle(timetableKey(windows.VK_DOWN), width, 40); quit || !changed || view.selected != 4 {
+					t.Fatalf("next lesson navigation selected=%d quit=%v changed=%v", view.selected, quit, changed)
+				}
+				frame = view.draw(width, 40)
+				focusY, focusLeft, focusRight = timetableFrameFocusInDay(frame, 0)
+				area0 := timetableFrameDayAreas(frame)[0]
+				focusText := ""
+				if focusY >= 0 {
+					focusText = string(utf16.Decode(timetableFrameAreaRow(frame, area0[0], area0[1], focusY)))
+				}
+				if focusY < 6 || focusLeft != 0 || focusRight != area0[1]-1 || !strings.Contains(focusText, "Fizyka") {
+					t.Fatalf("next lesson focus y=%d cols=%d/%d row=%q; want full width", focusY, focusLeft, focusRight, focusText)
+				}
+				view.selected = 7
+				view.draw(width, 41)
+				frame = view.draw(width, 40)
+				focusY, focusLeft, focusRight = timetableFrameFocusInDay(frame, 0)
+				focusText = ""
+				if focusY >= 0 {
+					focusText = string(utf16.Decode(timetableFrameAreaRow(frame, area0[0], area0[1], focusY)))
+				}
+				if focusY < 6 || focusLeft != 0 || focusRight != area0[1]-1 || !strings.Contains(focusText, "Wycieczka") {
+					t.Fatalf("standalone focus y=%d cols=%d/%d row=%q; want full width", focusY, focusLeft, focusRight, focusText)
+				}
+				if quit, changed := view.handle(timetableKey(windows.VK_RETURN), width, 40); quit || !changed || !view.detail {
+					t.Fatal("standalone details did not open")
+				}
+				details := timetableFrameText(view.draw(width, 40))
+				for _, want := range []string{"Szczegóły wydarzenia", "Typ: Wycieczka", "Przedmiot: Biologia", "Opis:", "—"} {
+					if !strings.Contains(details, want) {
+						t.Fatalf("standalone details=%q missing %q", details, want)
 					}
 				}
 			})
@@ -119,8 +267,8 @@ func TestTimetableEventNavigationAndReflow(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != len(view.cards) {
-		t.Fatalf("reachable=%v; cards=%v", seen, view.cards)
+	if len(seen) != len(view.items) {
+		t.Fatalf("reachable=%v; items=%d", seen, len(view.items))
 	}
 	for _, tc := range []struct {
 		from int
@@ -143,14 +291,14 @@ func TestTimetableEventNavigationAndReflow(t *testing.T) {
 	view.selected = 1
 	view.move(windows.VK_LEFT)
 	view.move(windows.VK_RIGHT)
-	if block := view.blocks[view.cards[view.selected]]; block.day != 0 || block.event == nil {
+	if block := view.items[view.selected]; block.day != 0 || block.event == nil {
 		t.Fatal("horizontal navigation skipped the event half")
 	}
 	view.selected = 2
-	before := *view.blocks[view.cards[view.selected]].event
+	before := *view.items[view.selected].event
 	for _, width := range []int{160, 79, 120, 80} {
 		view.draw(width, 24)
-		block := view.blocks[view.cards[view.selected]]
+		block := view.items[view.selected]
 		if view.selected != 2 || block.event == nil || !reflect.DeepEqual(*block.event, before) {
 			t.Fatalf("resize to %d changed event selection: %#v", width, block)
 		}
@@ -168,13 +316,17 @@ func TestTimetablePairedEventsKeepSourceAndDetails(t *testing.T) {
 		days[0].Slots = [][]librus.PlanLesson{slot}
 		view := &timetableView{days: days}
 		view.draw(32, 24)
-		if len(view.cards) != 3 || view.blocks[0].display.original == nil {
-			t.Fatalf("pair or events missing: %#v", view.blocks)
+		if len(view.items) != 3 || view.items[0].display.original == nil {
+			t.Fatalf("pair or events missing: %#v", view.items)
 		}
 		for i, subject := range []string{"Matematyka", "Fizyka"} {
 			view.selected = i + 1
-			block := view.blocks[view.cards[view.selected]]
-			if block.subject != subject || slot[block.display.source].Subject != subject {
+			block := view.items[view.selected]
+			source := slot[0]
+			if source.Subject != subject {
+				source = slot[1]
+			}
+			if block.subject != subject || block.event == nil || block.event != &source.Events[0] {
 				t.Fatalf("event has wrong source: %#v", block)
 			}
 			text := strings.Join(view.details(100), "\n")
@@ -274,13 +426,13 @@ func TestTimetableEventWarningAndReload(t *testing.T) {
 				t.Fatal("replacement was not applied")
 			}
 			view.draw(160, 24)
-			if len(view.cards) != 0 || view.detail || view.selected != 0 || timetableEventWarning(view.days) != "" {
+			if len(view.items) != 0 || view.detail || view.selected != 0 || timetableEventWarning(view.days) != "" {
 				t.Fatal("reload retained stale events, selection or warning")
 			}
 			view.results <- timetableLoadResult{days: timetableEventDays()[:1]}
 			view.applyLoad()
 			view.draw(160, 24)
-			if len(view.cards) != 8 || view.blocks[view.cards[1]].event == nil {
+			if len(view.items) != 8 || view.items[1].event == nil {
 				t.Fatal("reload failed to display new events")
 			}
 		})
@@ -297,7 +449,7 @@ func TestTimetableEventAsyncReload(t *testing.T) {
 	view.handle(timetableKey('E'), 80, 24)
 	waitTimetableLoad(t, view)
 	view.draw(80, 24)
-	if len(view.cards) != 0 || view.selected != 0 {
+	if len(view.items) != 0 || view.selected != 0 {
 		t.Fatal("week navigation retained stale event cards")
 	}
 }

@@ -2,6 +2,7 @@ package render
 
 import (
 	"io"
+	"slices"
 	"strings"
 
 	"librus/internal/librus"
@@ -41,14 +42,9 @@ func Homework(w io.Writer, items []librus.Assignment) error {
 }
 
 func agendaItem(b *strings.Builder, parts ...string) {
-	var kept []string
-	for _, part := range parts {
-		if part != "" {
-			kept = append(kept, part)
-		}
+	parts = slices.DeleteFunc(parts, func(part string) bool { return part == "" })
+	if len(parts) == 0 {
+		parts = []string{"—"}
 	}
-	if len(kept) == 0 {
-		kept = []string{"—"}
-	}
-	b.WriteString("- " + strings.Join(kept, " · ") + "\n")
+	b.WriteString("- " + strings.Join(parts, " · ") + "\n")
 }

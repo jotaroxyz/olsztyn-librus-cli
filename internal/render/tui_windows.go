@@ -120,12 +120,9 @@ func (frame consoleFrame) popup(header string, lines []string, offset int, headi
 var errConsoleVirtualTerminal = errors.New("console virtual terminal unavailable")
 
 type consoleScreen struct {
-	input     windows.Handle
-	original  windows.Handle
-	screen    windows.Handle
-	handle    uintptr
-	inputMode uint32
-	cleanups  []func() error
+	input    windows.Handle
+	screen   windows.Handle
+	cleanups []func() error
 }
 
 func openConsoleScreen(in io.Reader, out io.Writer, virtualTerminal bool) (*consoleScreen, error) {
@@ -135,7 +132,7 @@ func openConsoleScreen(in io.Reader, out io.Writer, virtualTerminal bool) (*cons
 	if err := windows.GetConsoleMode(input, &inputMode); err != nil {
 		return nil, err
 	}
-	screen := &consoleScreen{input: input, original: original, inputMode: inputMode}
+	screen := &consoleScreen{input: input}
 	fail := func(err error) (*consoleScreen, error) {
 		return nil, errors.Join(err, screen.close())
 	}
@@ -144,7 +141,7 @@ func openConsoleScreen(in io.Reader, out io.Writer, virtualTerminal bool) (*cons
 	if windows.Handle(handle) == windows.InvalidHandle {
 		return nil, fmt.Errorf("CreateConsoleScreenBuffer: %w", callErr)
 	}
-	screen.handle, screen.screen = handle, windows.Handle(handle)
+	screen.screen = windows.Handle(handle)
 	screen.cleanups = append(screen.cleanups, func() error { return windows.CloseHandle(screen.screen) })
 	if virtualTerminal {
 		var outputMode uint32
@@ -165,11 +162,11 @@ func openConsoleScreen(in io.Reader, out io.Writer, virtualTerminal bool) (*cons
 	if err := windows.SetConsoleMode(input, mode); err != nil {
 		return fail(err)
 	}
-	screen.cleanups = append(screen.cleanups, func() error { return windows.SetConsoleMode(screen.input, screen.inputMode) })
+	screen.cleanups = append(screen.cleanups, func() error { return windows.SetConsoleMode(input, inputMode) })
 	if err := consoleCall(activateConsoleBuffer, handle); err != nil {
 		return fail(err)
 	}
-	screen.cleanups = append(screen.cleanups, func() error { return consoleCall(activateConsoleBuffer, uintptr(screen.original)) })
+	screen.cleanups = append(screen.cleanups, func() error { return consoleCall(activateConsoleBuffer, uintptr(original)) })
 	return screen, nil
 }
 
@@ -184,7 +181,7 @@ func (s *consoleScreen) close() error {
 
 func (s *consoleScreen) writeRegion(frame consoleFrame, origin uintptr, region *windows.SmallRect) error {
 	size := uintptr(uint16(frame.width)) | uintptr(uint16(frame.height))<<16
-	return consoleCall(writeConsoleBuffer, s.handle, uintptr(unsafe.Pointer(&frame.cells[0])),
+	return consoleCall(writeConsoleBuffer, uintptr(s.screen), uintptr(unsafe.Pointer(&frame.cells[0])),
 		size, origin, uintptr(unsafe.Pointer(region)))
 }
 

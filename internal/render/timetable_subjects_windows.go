@@ -56,9 +56,9 @@ func timetableDisplayLessons(slot []librus.PlanLesson) []timetableDisplayLesson 
 		if suppressed[i] {
 			continue
 		}
-		display := timetableDisplayLesson{lesson: lesson, source: i}
+		display := timetableDisplayLesson{lesson: lesson}
 		if original, ok := originals[i]; ok {
-			display.original, display.originalSource = &slot[original], original
+			display.original = &slot[original]
 		}
 		lessons = append(lessons, display)
 	}

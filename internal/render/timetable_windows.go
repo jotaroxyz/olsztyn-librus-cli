@@ -54,10 +54,8 @@ func TimetableView(ctx context.Context, in io.Reader, out io.Writer, days []libr
 }
 
 type timetableDisplayLesson struct {
-	lesson         librus.PlanLesson
-	original       *librus.PlanLesson
-	source         int
-	originalSource int
+	lesson   librus.PlanLesson
+	original *librus.PlanLesson
 }
 
 type timetableLine struct {
@@ -65,18 +63,16 @@ type timetableLine struct {
 	strike int
 }
 
-type timetableBlock struct {
-	x, y, width, day, slot, group, lane int
-	lines                               []timetableLine
-	date                                time.Time
-	display                             timetableDisplayLesson
-	event                               *librus.PlanEvent
-	subject                             string
-	canceled                            bool
-}
-
 type timetableColor struct {
 	bg, fg uint32
+}
+
+type timetableItem struct {
+	x, y, width, height, day, group, lane int
+	date                                  time.Time
+	display                               timetableDisplayLesson
+	event                                 *librus.PlanEvent
+	subject                               string
 }
 
 type timetableSpan struct {
@@ -88,8 +84,7 @@ type timetableSpan struct {
 
 type timetableView struct {
 	days                                  []librus.PlanDay
-	blocks                                []timetableBlock
-	cards                                 []int
+	items                                 []timetableItem
 	colors                                map[string]timetableColor
 	spans                                 []timetableSpan
 	selected, offset, detailOffset, total int
@@ -147,7 +142,7 @@ func (v *timetableView) applyLoad() bool {
 			return true
 		}
 		v.days = result.days
-		v.blocks, v.cards, v.spans, v.colors = nil, nil, nil, nil
+		v.items, v.spans, v.colors = nil, nil, nil
 		v.selected, v.offset, v.detailOffset, v.total = 0, 0, 0, 0
 		v.detail, v.popup = false, windows.SmallRect{}
 		v.width, v.height = 0, 0

@@ -1,6 +1,7 @@
 package update
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -11,14 +12,13 @@ import (
 
 const maxInstallerSize = 128 << 20
 
-func install(ctx context.Context, url string, launch func(context.Context, string, string) error) error {
+func install(ctx context.Context, url string, launch func(context.Context, string, string) error) (err error) {
 	dir, err := os.MkdirTemp("", "librus-update-*")
 	if err != nil {
 		return err
 	}
-	handedOff := false
 	defer func() {
-		if !handedOff {
+		if err != nil {
 			_ = os.RemoveAll(dir)
 		}
 	}()
@@ -32,7 +32,6 @@ func install(ctx context.Context, url string, launch func(context.Context, strin
 	if err := launch(ctx, setup, dir); err != nil {
 		return err
 	}
-	handedOff = true
 	return nil
 }
 
@@ -59,11 +58,8 @@ func download(ctx context.Context, url, path string) error {
 	}
 	n, copyErr := io.Copy(file, io.LimitReader(resp.Body, maxInstallerSize+1))
 	closeErr := file.Close()
-	if copyErr != nil {
-		return copyErr
-	}
-	if closeErr != nil {
-		return closeErr
+	if err := cmp.Or(copyErr, closeErr); err != nil {
+		return err
 	}
 	if n == 0 || n > maxInstallerSize || (resp.ContentLength >= 0 && n != resp.ContentLength) {
 		return fmt.Errorf("download: invalid size %d", n)

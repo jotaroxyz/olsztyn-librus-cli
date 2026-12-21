@@ -18,6 +18,29 @@ import (
 	"librus/internal/librus"
 )
 
+var gradeCellColors = map[string]uint16{"0": 0x4f, "1": 0x4f, "1+": 0x4f, "1-": 0x4f, "2": 0x4f, "2+": 0x4f, "2-": 0x4f, "3": 0x6f, "3+": 0x6f, "3-": 0x6f, "4": 0x2f, "4+": 0x2f, "4-": 0x2f, "5": 0x2f, "5+": 0x2f, "5-": 0x2f, "6": 0x2f, "6+": 0x2f, "6-": 0x2f}
+
+type gradesSubject struct {
+	name    string
+	grades  []int
+	average string
+}
+type gradeLayout struct{ subjectEdge, averageEdge, columns, total int }
+type gradeDetailsResult struct {
+	grade   int
+	details librus.GradeDetails
+	err     error
+}
+type gradesView struct {
+	rows                           []librus.GradeRow
+	subjects                       []gradesSubject
+	order                          []int
+	loaded                         map[int]gradeDetailsResult
+	selected, offset, detailOffset int
+	layoutWidth                    int
+	detail                         bool
+}
+
 func GradesView(ctx context.Context, in io.Reader, out io.Writer, rows []librus.GradeRow, averages []librus.SubjectAverage, averagesAvailable bool, loadDetails func(context.Context, librus.FlexID) (librus.GradeDetails, error)) (err error) {
 	if !Interactive(in, out) {
 		return Grades(out, rows)
@@ -30,13 +53,12 @@ func GradesView(ctx context.Context, in io.Reader, out io.Writer, rows []librus.
 		return err
 	}
 	defer func() { err = errors.Join(err, screen.close()) }()
-
 	view := newGradesView(rows, averages, averagesAvailable)
 	results := make(chan gradeDetailsResult, 1)
-	var active *gradeDetailsLoader
+	activeGrade, activeCancel := 0, context.CancelFunc(nil)
 	defer func() {
-		if active != nil {
-			active.cancel()
+		if activeCancel != nil {
+			activeCancel()
 		}
 	}()
 	return screen.run(ctx, consoleHooks{
@@ -44,9 +66,9 @@ func GradesView(ctx context.Context, in io.Reader, out io.Writer, rows []librus.
 			dirty := false
 			select {
 			case result := <-results:
-				if active != nil && active.grade == result.grade {
-					active.cancel()
-					active = nil
+				if activeCancel != nil && activeGrade == result.grade {
+					activeCancel()
+					activeCancel = nil
 				}
 				if !errors.Is(result.err, context.Canceled) {
 					view.loaded[result.grade] = result
@@ -54,76 +76,39 @@ func GradesView(ctx context.Context, in io.Reader, out io.Writer, rows []librus.
 				dirty = true
 			default:
 			}
-			if view.detail && active == nil {
-				grade := view.boxes[view.selected].grade
-				if _, ok := view.loaded[grade]; !ok {
-					if loadDetails == nil {
-						view.loaded[grade] = gradeDetailsResult{}
-					} else {
-						requestCtx, cancel := context.WithCancel(ctx)
-						active = &gradeDetailsLoader{grade: grade, cancel: cancel}
-						go func(id librus.FlexID) {
-							details, err := loadDetails(requestCtx, id)
-							results <- gradeDetailsResult{grade: grade, details: details, err: err}
-						}(view.rows[grade].ID)
-					}
-					dirty = true
-				}
+			if !view.detail || activeCancel != nil {
+				return dirty
 			}
-			return dirty
-		},
-		resize: func(width, height int) {
-			view.layout(width)
-			if !view.detail {
-				view.reveal(height - 9)
+			grade := view.order[view.selected]
+			if _, ok := view.loaded[grade]; ok {
+				return dirty
 			}
+			if loadDetails == nil {
+				view.loaded[grade] = gradeDetailsResult{}
+				return true
+			}
+			requestCtx, cancel := context.WithCancel(ctx)
+			activeGrade, activeCancel = grade, cancel
+			go func() {
+				details, err := loadDetails(requestCtx, view.rows[grade].ID)
+				results <- gradeDetailsResult{grade: grade, details: details, err: err}
+			}()
+			return true
 		},
-		draw: view.draw,
+		resize: view.resize,
+		draw:   view.draw,
 		handle: func(event consoleInput, width, height int) (bool, bool) {
 			quit, changed := view.handle(event, width, height)
 			if quit {
 				return true, false
 			}
-			if active != nil && (!view.detail || len(view.boxes) == 0 || active.grade != view.boxes[view.selected].grade) {
-				active.cancel()
+			if activeCancel != nil && (!view.detail || len(view.order) == 0 || activeGrade != view.order[view.selected]) {
+				activeCancel()
 			}
 			return false, changed
 		},
 	})
 }
-
-type gradesSubject struct {
-	id      librus.FlexID
-	name    string
-	grades  []int
-	average string
-	y, end  int
-}
-
-type gradeBox struct {
-	grade, x, y, width int
-}
-
-type gradeDetailsLoader struct {
-	grade  int
-	cancel context.CancelFunc
-}
-
-type gradeDetailsResult struct {
-	grade   int
-	details librus.GradeDetails
-	err     error
-}
-
-type gradesView struct {
-	rows                                  []librus.GradeRow
-	subjects                              []gradesSubject
-	boxes                                 []gradeBox
-	loaded                                map[int]gradeDetailsResult
-	selected, offset, detailOffset, total int
-	detail                                bool
-}
-
 func newGradesView(rows []librus.GradeRow, averages []librus.SubjectAverage, available bool) *gradesView {
 	view := &gradesView{rows: rows, loaded: make(map[int]gradeDetailsResult)}
 	index := make(map[librus.FlexID]int)
@@ -132,74 +117,84 @@ func newGradesView(rows []librus.GradeRow, averages []librus.SubjectAverage, ava
 		if !exists {
 			at = len(view.subjects)
 			index[row.SubjectID] = at
-			view.subjects = append(view.subjects, gradesSubject{id: row.SubjectID, name: gradeSubject(row.Name, row.SubjectID), average: "—"})
+			view.subjects = append(view.subjects, gradesSubject{name: gradeSubject(row.Name, row.SubjectID), average: "—"})
 		}
 		view.subjects[at].grades = append(view.subjects[at].grades, i)
 	}
-	if available {
-		for _, average := range averages {
-			if at, ok := index[average.SubjectID]; ok {
-				view.subjects[at].average = decimal(average.Average)
-			}
+	for _, average := range averages {
+		if at, ok := index[average.SubjectID]; available && ok {
+			view.subjects[at].average = decimal(average.Average)
 		}
 	}
 	slices.SortFunc(view.subjects, func(a, b gradesSubject) int {
-		if n := librus.ComparePL(a.name, b.name); n != 0 {
-			return n
-		}
-		return cmp.Compare(a.id, b.id)
+		return cmp.Or(librus.ComparePL(a.name, b.name), cmp.Compare(rows[a.grades[0]].SubjectID, rows[b.grades[0]].SubjectID))
 	})
+	for _, subject := range view.subjects {
+		view.order = append(view.order, subject.grades...)
+	}
 	return view
 }
-
-func (v *gradesView) layout(width int) {
-	if width < 64 {
-		return
+func (v *gradesView) resize(width, height int) {
+	if layout := v.layout(width); !v.detail {
+		v.reveal(layout, height-9)
 	}
-	v.boxes, v.total = nil, 0
-	subjectEdge, averageEdge := min(25, width/3), width-15
-	gradeColumns := max(1, (averageEdge-subjectEdge-2)/7)
-	for i := range v.subjects {
-		subject := &v.subjects[i]
-		subject.y = v.total
-		for j, grade := range subject.grades {
-			v.boxes = append(v.boxes, gradeBox{
-				grade: grade, x: subjectEdge + 2 + j%gradeColumns*7,
-				y: v.total + 1 + j/gradeColumns*4, width: 6,
-			})
+}
+func (v *gradesView) layout(width int) gradeLayout {
+	valid := width >= 64
+	if valid {
+		v.layoutWidth = width
+	} else if v.layoutWidth > 0 {
+		width = v.layoutWidth
+	} else {
+		return gradeLayout{}
+	}
+	layout := gradeLayout{subjectEdge: min(25, width/3), averageEdge: width - 15}
+	layout.columns = max(1, (layout.averageEdge-layout.subjectEdge-2)/7)
+	for _, subject := range v.subjects {
+		layout.total += 4 * max(1, (len(subject.grades)+layout.columns-1)/layout.columns)
+	}
+	if valid {
+		v.selected = min(v.selected, max(0, len(v.rows)-1))
+	}
+	return layout
+}
+func (v *gradesView) boxPosition(layout gradeLayout, index int) (int, int) {
+	top := 0
+	for _, subject := range v.subjects {
+		if index >= 0 && index < len(subject.grades) {
+			return layout.subjectEdge + 2 + index%layout.columns*7, top + 1 + index/layout.columns*4
 		}
-		subject.end = v.total + 4*max(1, (len(subject.grades)+gradeColumns-1)/gradeColumns)
-		v.total = subject.end
+		index -= len(subject.grades)
+		top += 4 * max(1, (len(subject.grades)+layout.columns-1)/layout.columns)
 	}
-	if v.selected >= len(v.boxes) {
-		v.selected = max(0, len(v.boxes)-1)
-	}
+	return 0, 0
 }
-
-func (v *gradesView) reveal(visible int) {
-	if visible <= 0 || len(v.boxes) == 0 {
+func (v *gradesView) reveal(layout gradeLayout, visible int) {
+	if visible <= 0 || layout.columns == 0 || len(v.rows) == 0 {
 		return
 	}
-	if box := v.boxes[v.selected]; visible < 3 || box.y < v.offset {
-		v.offset = box.y
-	} else if box.y+3 > v.offset+visible {
-		v.offset = box.y + 3 - visible
+	_, boxY := v.boxPosition(layout, v.selected)
+	if visible < 3 || boxY < v.offset {
+		v.offset = boxY
+	} else if boxY+3 > v.offset+visible {
+		v.offset = boxY + 3 - visible
 	}
-	v.offset = min(v.offset, max(0, v.total-visible))
+	v.offset = min(v.offset, max(0, layout.total-visible))
 }
-
-func (v *gradesView) move(key uint16, visible int) {
-	if len(v.boxes) < 2 {
+func (v *gradesView) move(layout gradeLayout, key uint16, visible int) {
+	if len(v.rows) < 2 || layout.columns == 0 {
 		return
 	}
-	current := v.boxes[v.selected]
-	cx, cy := current.x+current.width/2, current.y+1
-	best, bestAlong, bestAcross := -1, int(^uint(0)>>1), int(^uint(0)>>1)
-	for i, box := range v.boxes {
-		if i == v.selected {
+	currentX, currentY := v.boxPosition(layout, v.selected)
+	cx, cy := currentX+3, currentY+1
+	best := map[bool]int{true: len(v.rows) - 1, false: 0}[key == windows.VK_LEFT || key == windows.VK_UP]
+	bestAlong, bestAcross := int(^uint(0)>>1), int(^uint(0)>>1)
+	for index := range v.rows {
+		if index == v.selected {
 			continue
 		}
-		along, across := box.x+box.width/2-cx, box.y+1-cy
+		boxX, boxY := v.boxPosition(layout, index)
+		along, across := boxX+3-cx, boxY+1-cy
 		if key == windows.VK_UP || key == windows.VK_DOWN {
 			along, across = across, along
 		}
@@ -208,34 +203,21 @@ func (v *gradesView) move(key uint16, visible int) {
 		}
 		across = max(across, -across)
 		if along > 0 && (along < bestAlong || along == bestAlong && across < bestAcross) {
-			best, bestAlong, bestAcross = i, along, across
-		}
-	}
-	if best < 0 {
-		if key == windows.VK_LEFT || key == windows.VK_UP {
-			best = len(v.boxes) - 1
-		} else {
-			best = 0
+			best, bestAlong, bestAcross = index, along, across
 		}
 	}
 	v.selected = best
-	v.reveal(visible)
+	v.reveal(layout, visible)
 }
-
 func (v *gradesView) openDetail(selected int) {
 	v.selected, v.detail, v.detailOffset = selected, true, 0
-	if grade := v.boxes[selected].grade; v.loaded[grade].err != nil {
+	if grade := v.order[selected]; v.loaded[grade].err != nil {
 		delete(v.loaded, grade)
 	}
 }
-
 func (v *gradesView) details(width int) []string {
-	grade := v.boxes[v.selected].grade
-	result, loaded := v.loaded[grade]
-	texts := []string{
-		"Ocena: " + orDash(v.rows[grade].Value), "Data: " + orDash(v.rows[grade].Date),
-		"Nauczyciel: " + orDash(result.details.Teacher),
-	}
+	result, loaded := v.loaded[v.order[v.selected]]
+	texts := []string{"Ocena: " + orDash(v.rows[v.order[v.selected]].Value), "Data: " + orDash(v.rows[v.order[v.selected]].Date), "Nauczyciel: " + orDash(result.details.Teacher)}
 	if len(result.details.Comments) == 0 {
 		texts = append(texts, "Opis: —")
 	} else {
@@ -244,8 +226,7 @@ func (v *gradesView) details(width int) []string {
 			if i > 0 {
 				texts = append(texts, "")
 			}
-			comment = strings.ReplaceAll(strings.ReplaceAll(comment, "\r\n", "\n"), "\r", "\n")
-			for _, line := range strings.Split(comment, "\n") {
+			for _, line := range strings.Split(strings.ReplaceAll(strings.ReplaceAll(comment, "\r\n", "\n"), "\r", "\n"), "\n") {
 				texts = append(texts, schoolText(line))
 			}
 		}
@@ -255,15 +236,14 @@ func (v *gradesView) details(width int) []string {
 	} else if errors.Is(result.err, librus.ErrUnauthorized) {
 		texts = append(texts, "", SessionExpired)
 	} else if result.err != nil {
-		texts = append(texts, "", "Nie udało się pobrać wszystkich szczegółów: "+schoolText(result.err.Error()),
-			"Otwórz ocenę ponownie, aby spróbować jeszcze raz.")
+		texts = append(texts, "", "Nie udało się pobrać wszystkich szczegółów: "+schoolText(result.err.Error()), "Otwórz ocenę ponownie, aby spróbować jeszcze raz.")
 	}
 	var lines []string
 	for _, text := range texts {
 		chars := utf16.Encode([]rune(text))
-		for len(chars) > width {
-			end := width
-			if chars[end-1] >= 0xd800 && chars[end-1] <= 0xdbff {
+		for len(chars) > 0 {
+			end := min(width, len(chars))
+			if end < len(chars) && chars[end-1] >= 0xd800 && chars[end-1] <= 0xdbff {
 				end--
 			}
 			if end == 0 {
@@ -272,13 +252,12 @@ func (v *gradesView) details(width int) []string {
 			lines = append(lines, string(utf16.Decode(chars[:end])))
 			chars = chars[end:]
 		}
-		if len(chars) > 0 || len(text) == 0 {
-			lines = append(lines, string(utf16.Decode(chars)))
+		if len(text) == 0 {
+			lines = append(lines, "")
 		}
 	}
 	return lines
 }
-
 func (v *gradesView) handle(event consoleInput, width, height int) (bool, bool) {
 	if event.kind != windows.KEY_EVENT || binary.LittleEndian.Uint32(event.data[:]) == 0 {
 		return false, false
@@ -287,55 +266,32 @@ func (v *gradesView) handle(event consoleInput, width, height int) (bool, bool) 
 	if key == 'Q' {
 		return true, false
 	}
-	if key == windows.VK_ESCAPE {
-		if !v.detail {
-			return false, false
-		}
+	if key == windows.VK_ESCAPE && v.detail {
 		v.detail, v.detailOffset = false, 0
 		return false, true
 	}
-	if width < 64 || height < 12 {
+	if key == windows.VK_ESCAPE || width < 64 || height < 12 {
 		return false, false
 	}
 	if v.detail {
-		switch key {
-		case windows.VK_UP:
-			v.detailOffset = max(0, v.detailOffset-1)
-		case windows.VK_DOWN:
-			v.detailOffset++
-		default:
+		if key != windows.VK_UP && key != windows.VK_DOWN {
 			return false, false
 		}
+		v.detailOffset = max(0, v.detailOffset+map[bool]int{true: -1, false: 1}[key == windows.VK_UP])
 		return false, true
 	}
-	switch key {
-	case windows.VK_LEFT, windows.VK_RIGHT, windows.VK_UP, windows.VK_DOWN:
-		v.move(key, height-9)
-	case windows.VK_RETURN:
-		if len(v.boxes) > 0 {
+	if key == windows.VK_RETURN {
+		if len(v.order) > 0 {
 			v.openDetail(v.selected)
 		}
-	default:
+	} else if key == windows.VK_LEFT || key == windows.VK_RIGHT || key == windows.VK_UP || key == windows.VK_DOWN {
+		v.move(v.layout(width), key, height-9)
+	} else {
 		return false, false
 	}
 	return false, true
 }
-
-func gradeCellColor(value string) uint16 {
-	switch strings.TrimSpace(value) {
-	case "0", "1", "1+", "1-", "2", "2+", "2-":
-		return 0x4f
-	case "3", "3+", "3-":
-		return 0x6f
-	case "4", "4+", "4-", "5", "5+", "5-", "6", "6+", "6-":
-		return 0x2f
-	default:
-		return 0x8f
-	}
-}
-
-var selectedTileEdges = [3]string{"┌────┐", "", "└────┘"}
-
+func gradeCellColor(v string) uint16 { return cmp.Or(gradeCellColors[strings.TrimSpace(v)], 0x8f) }
 func (v *gradesView) draw(width, height int) consoleFrame {
 	frame := consoleFrame{width: width, height: height, cells: make([]consoleChar, width*height)}
 	frame.fill(0, 0, width, height, consoleChar{char: ' ', attributes: 0x07})
@@ -346,88 +302,78 @@ func (v *gradesView) draw(width, height int) consoleFrame {
 		frame.text(1, 2, "Powiększ terminal do co najmniej 64 × 12.", heading, width-2)
 		return frame
 	}
-	left, subjectEdge, averageEdge, right := 1, min(25, width/3), width-15, width-2
+	layout := v.layout(width)
+	left, right := 1, width-2
 	top, contentTop, bottom := 2, 5, height-4
-	visible := bottom - contentTop
-	subjectWidth, averageWidth := subjectEdge-left-1, right-averageEdge-1
-	middleWidth := averageEdge - subjectEdge - 1
+	subjectWidth, averageWidth := layout.subjectEdge-left-1, right-layout.averageEdge-1
+	middleWidth := layout.averageEdge - layout.subjectEdge - 1
 	rule := func(start, junction, end string) string {
-		return start + strings.Repeat("─", subjectWidth) + junction + strings.Repeat("─", middleWidth) +
-			junction + strings.Repeat("─", averageWidth) + end
+		return start + strings.Repeat("─", subjectWidth) + junction + strings.Repeat("─", middleWidth) + junction + strings.Repeat("─", averageWidth) + end
 	}
-	v.reveal(visible)
-	v.offset = max(0, min(v.offset, v.total-visible))
-	for y := top; y <= bottom; y++ {
-		for _, x := range []int{left, subjectEdge, averageEdge, right} {
-			frame.text(x, y, "│", 0x0f, 1)
-		}
+	v.reveal(layout, height-9)
+	for _, x := range []int{left, layout.subjectEdge, layout.averageEdge, right} {
+		frame.fill(x, top, 1, bottom-top+1, consoleChar{char: '│', attributes: 0x0f})
 	}
 	frame.text(left, top, rule("┌", "┬", "┐"), 0x0f, right-left+1)
 	frame.text(left+1, top+1, "Przedmiot", heading, subjectWidth)
-	frame.text(subjectEdge+1, top+1, "Oceny", heading, middleWidth)
-	frame.text(averageEdge+1, top+1, "Śr. ważona", heading, averageWidth)
+	frame.text(layout.subjectEdge+1, top+1, "Oceny", heading, middleWidth)
+	frame.text(layout.averageEdge+1, top+1, "Śr. ważona", heading, averageWidth)
 	frame.text(left, top+2, rule("├", "┼", "┤"), 0x0f, right-left+1)
+	subjectTop := 0
 	for _, subject := range v.subjects {
-		if line := contentTop + subject.y - v.offset; line >= contentTop && line < bottom {
+		subjectEnd := subjectTop + 4*max(1, (len(subject.grades)+layout.columns-1)/layout.columns)
+		if line := contentTop + subjectTop - v.offset; line >= contentTop && line < bottom {
 			frame.text(left, line, rule("├", "┼", "┤"), 0x0f, right-left+1)
 		}
-		start, end := max(subject.y+1, v.offset), min(subject.end, v.offset+visible)
-		if start >= end {
-			continue
-		}
-		name := subject.name
-		if len(utf16.Encode([]rune(name))) > subjectWidth {
-			var initials []rune
-			for _, word := range strings.Fields(name) {
-				initials = append(initials, unicode.ToUpper([]rune(word)[0]))
+		start, end := max(subjectTop+1, v.offset), min(subjectEnd, v.offset+height-9)
+		if start < end {
+			if len(utf16.Encode([]rune(subject.name))) > subjectWidth {
+				var initials []rune
+				for _, word := range strings.Fields(subject.name) {
+					initials = append(initials, unicode.ToUpper([]rune(word)[0]))
+				}
+				subject.name = string(initials)
 			}
-			name = string(initials)
+			labelY := contentTop + (start+end-1)/2 - v.offset
+			frame.text(left+1+max(0, (subjectWidth-len(utf16.Encode([]rune(subject.name))))/2), labelY, subject.name, 0x07, subjectWidth)
+			frame.text(layout.averageEdge+1+max(0, (averageWidth-len(utf16.Encode([]rune(subject.average))))/2), labelY, subject.average, 0x07, averageWidth)
 		}
-		labelY := contentTop + (start+end-1)/2 - v.offset
-		frame.text(left+1+max(0, (subjectWidth-len(utf16.Encode([]rune(name))))/2), labelY, name, 0x07, subjectWidth)
-		frame.text(averageEdge+1+max(0, (averageWidth-len(utf16.Encode([]rune(subject.average))))/2), labelY, subject.average, 0x07, averageWidth)
+		for j, grade := range subject.grades {
+			boxX, boxY := layout.subjectEdge+2+j%layout.columns*7, subjectTop+1+j/layout.columns*4
+			y := contentTop + boxY - v.offset
+			if y+2 < contentTop || y >= bottom || boxX < layout.subjectEdge || boxX+6 > layout.averageEdge {
+				continue
+			}
+			value := orDash(v.rows[grade].Value)
+			color := map[bool]uint16{true: 0x07, false: gradeCellColor(value)}[noColor]
+			for row, edge := range [3]string{"┌────┐", "", "└────┘"} {
+				if line := y + row; line >= contentTop && line < bottom {
+					frame.text(boxX, line, "      ", color, 6)
+					if grade == v.order[v.selected] {
+						border := color&0xf0 | 0x0f
+						if edge == "" {
+							frame.text(boxX, line, "│", border, 1)
+							frame.text(boxX+5, line, "│", border, 1)
+						} else {
+							frame.text(boxX, line, edge, border, 6)
+						}
+					}
+				}
+			}
+			if line := y + 1; line >= contentTop && line < bottom {
+				frame.text(boxX+1+max(0, (4-len(utf16.Encode([]rune(value))))/2), line, value, color, 4)
+			}
+		}
+		subjectTop = subjectEnd
 	}
 	frame.text(left, bottom, rule("└", "┴", "┘"), 0x0f, right-left+1)
-	for i, box := range v.boxes {
-		y := contentTop + box.y - v.offset
-		if y+2 < contentTop || y >= bottom || box.x < subjectEdge || box.x+box.width > averageEdge {
-			continue
-		}
-		value := orDash(v.rows[box.grade].Value)
-		color := gradeCellColor(value)
-		if noColor {
-			color = 0x07
-		}
-		for row, edge := range selectedTileEdges {
-			line := y + row
-			if line < contentTop || line >= bottom {
-				continue
-			}
-			frame.text(box.x, line, "      ", color, box.width)
-			if i != v.selected {
-				continue
-			}
-			if edge == "" {
-				border := color&0xf0 | 0x0f
-				frame.text(box.x, line, "│", border, 1)
-				frame.text(box.x+box.width-1, line, "│", border, 1)
-				continue
-			}
-			frame.text(box.x, line, edge, color&0xf0|0x0f, box.width)
-		}
-		if line := y + 1; line >= contentTop && line < bottom {
-			frame.text(box.x+1+max(0, (box.width-2-len(utf16.Encode([]rune(value))))/2), line, value, color, box.width-2)
-		}
-	}
 	if len(v.rows) == 0 {
-		frame.text(left+2, contentTop+1, "Brak ocen.", 0x07, subjectEdge-left-3)
+		frame.text(left+2, contentTop+1, "Brak ocen.", 0x07, layout.subjectEdge-left-3)
 	}
 	frame.text(1, height-2, "↑ ↓ ← →: wybierz   Enter: szczegóły   Q: wyjdź", heading, width-2)
-
-	if v.detail && len(v.boxes) > 0 {
-		grade := v.rows[v.boxes[v.selected].grade]
-		header := "Szczegóły oceny · " + gradeSubject(grade.Name, grade.SubjectID)
-		v.detailOffset, _ = frame.popup(header, v.details(min(width-4, 76)-4), v.detailOffset, heading)
+	if v.detail && len(v.order) > 0 {
+		row := v.rows[v.order[v.selected]]
+		v.detailOffset, _ = frame.popup("Szczegóły oceny · "+gradeSubject(row.Name, row.SubjectID), v.details(min(width-4, 76)-4), v.detailOffset, heading)
 	}
 	return frame
 }

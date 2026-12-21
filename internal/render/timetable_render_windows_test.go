@@ -87,24 +87,45 @@ func TestTimetableLessonPaddingKeepsGrid(t *testing.T) {
 	view := &timetableView{days: days}
 	frame := view.draw(100, 40)
 	checkTimetableSpans(t, view, frame)
-	for _, block := range view.blocks {
-		for row := 0; row < len(block.lines)+2; row++ {
-			y := 6 + block.y + row
-			line := timetableFrameLine(frame, y)
-			if !strings.Contains(line, "│") {
-				t.Fatalf("weekday grid missing on row %d", y)
+	areas := timetableFrameDayAreas(frame)
+	if len(areas) != 5 {
+		t.Fatalf("weekday columns=%d; want 5", len(areas))
+	}
+	wantDay := [][]string{{"Język polski", "😀"}, {"Inny"}}
+	dayBlocks := timetableVisibleDayBlocks(frame, 0)
+	if len(dayBlocks) != len(wantDay) {
+		t.Fatalf("Monday blocks=%#v; want %q", dayBlocks, wantDay)
+	}
+	for i, block := range dayBlocks {
+		if !reflect.DeepEqual(block.lines, wantDay[i]) {
+			t.Fatalf("Monday block %d lines=%q; want %q", i, block.lines, wantDay[i])
+		}
+	}
+	for day, area := range areas {
+		blocks := timetableVisibleDayBlocks(frame, day)
+		if day > 0 && (len(blocks) != 1 || !reflect.DeepEqual(blocks[0].lines, []string{"Brak lekcji."})) {
+			t.Fatalf("day %d placeholder=%#v; want Brak lekcji.", day, blocks)
+		}
+		blockWidth := area[1] - 2
+		rows := timetableVisibleDayRows(frame, day)
+		for _, block := range blocks {
+			if block.firstRow == 0 || block.lastRow+1 >= len(rows) {
+				t.Fatalf("day %d block lacks padding rows: %#v", day, block)
 			}
-			chars := make([]uint16, block.width)
-			for x := range chars {
-				chars[x] = frame.cells[y*frame.width+block.x+x].char
-			}
-			want := strings.Repeat(" ", block.width)
-			if row > 0 && row <= len(block.lines) {
-				text := block.lines[row-1].text
-				want = " " + text + strings.Repeat(" ", block.width-1-len(utf16.Encode([]rune(text))))
-			}
-			if got := string(utf16.Decode(chars)); got != want {
-				t.Fatalf("block row=%q; want padded %q", got, want)
+			for row := block.firstRow - 1; row <= block.lastRow+1; row++ {
+				y := 6 + row
+				if line := timetableFrameLine(frame, y); !strings.Contains(line, "│") {
+					t.Fatalf("weekday grid missing on row %d", y)
+				}
+				cells := rows[row][1 : 1+blockWidth]
+				want := strings.Repeat(" ", blockWidth)
+				if row >= block.firstRow && row <= block.lastRow {
+					text := block.lines[row-block.firstRow]
+					want = " " + text + strings.Repeat(" ", blockWidth-1-len(utf16.Encode([]rune(text))))
+				}
+				if got := string(utf16.Decode(cells)); got != want {
+					t.Fatalf("block row=%q; want padded %q", got, want)
+				}
 			}
 		}
 	}
@@ -183,6 +204,9 @@ func TestTimetableOriginalStrikeOverlay(t *testing.T) {
 					if span.noColor != noColor || (strings.Contains(encoded, ";2;") == noColor) || !strings.HasSuffix(encoded, "\x1b[0m") {
 						t.Fatalf("incorrect color/reset: %q", encoded)
 					}
+					if span.color != view.colors[schoolText(next.Subject)] {
+						t.Fatalf("replacement retained canceled or original color: %#v", span.color)
+					}
 					if span.strikeEnd > span.strikeStart {
 						chars := utf16.Encode([]rune(span.text))
 						text := string(utf16.Decode(chars[span.strikeStart:span.strikeEnd]))
@@ -203,14 +227,18 @@ func TestTimetableOriginalStrikeOverlay(t *testing.T) {
 				if original.String() != schoolText(old.Subject) {
 					t.Fatalf("struck %q; want exact original %q", original.String(), schoolText(old.Subject))
 				}
-				lines := timetableTexts(view.blocks[0].lines)
-				if lines[len(lines)-1] != "08:45" && lines[len(lines)-1] != "08:00 - 08:45" {
+				blocks := timetableVisibleDayBlocks(frame, 0)
+				if len(blocks) != 1 {
+					t.Fatalf("day blocks=%#v; want one paired block", blocks)
+				}
+				lines := blocks[0].lines
+				if len(lines) == 0 || lines[len(lines)-1] != "08:45" && lines[len(lines)-1] != "08:00 - 08:45" {
 					t.Fatalf("duration missing below title: %q", lines)
 				}
-				if view.blocks[0].subject != schoolText(next.Subject) || view.blocks[0].canceled {
-					t.Fatal("replacement retained canceled styling or original color identity")
+				if !strings.Contains(timetableBlockText(blocks[0]), strings.ReplaceAll(schoolText(next.Subject), " ", "")) {
+					t.Fatalf("replacement subject missing from frame: %q", lines)
 				}
-				if width == 80 && len(view.blocks[0].lines) < 3 {
+				if width == 80 && len(lines) < 3 {
 					t.Fatal("fixture did not exercise wrapped original")
 				}
 			}
@@ -254,7 +282,7 @@ func TestTimetableCanceledStrikeOverlay(t *testing.T) {
 				if want := timetableSubjectLabels([]string{subject})[subject]; struck.String() != want {
 					t.Fatalf("struck %q; want only subject %q", struck.String(), want)
 				}
-				if title := strings.Join(timetableTexts(view.blocks[0].lines), " "); !strings.Contains(title, "(odwołana)") {
+				if title := timetableFrameText(frame); !strings.Contains(title, "(odwołana)") {
 					t.Fatalf("canceled suffix lost: %q", title)
 				}
 			}
@@ -275,12 +303,19 @@ func TestTimetablePopupFullSanitizedPairFacts(t *testing.T) {
 		days[0].Slots = [][]librus.PlanLesson{nil, slot}
 		view := &timetableView{days: days}
 		view.draw(32, 14)
-		if len(view.cards) != 1 {
-			t.Fatalf("pair is not one selectable card: %v", view.cards)
+		if len(view.items) != 1 {
+			t.Fatalf("pair is not one selectable card: %#v", view.items)
 		}
-		block := view.blocks[view.cards[0]]
-		if block.slot != 1 || !reflect.DeepEqual(slot[block.display.source], next) || block.display.original == nil || !reflect.DeepEqual(*block.display.original, old) {
-			t.Fatalf("pair source identity lost: %#v", block)
+		item := view.items[0]
+		oldIndex := 0
+		if slot[0].Subject == next.Subject {
+			oldIndex = 1
+		}
+		if len(days[0].Slots) != 2 || days[0].Slots[0] != nil || item.display.original != &days[0].Slots[1][oldIndex] {
+			t.Fatalf("pair source identity lost or read wrong slot: %#v", item)
+		}
+		if !reflect.DeepEqual(item.display.lesson, next) || !reflect.DeepEqual(*item.display.original, old) {
+			t.Fatalf("pair source identity lost: %#v", item)
 		}
 		if quit, changed := view.handle(timetableKey(windows.VK_RETURN), 32, 14); quit || !changed || !view.detail {
 			t.Fatal("Enter did not open pair details")

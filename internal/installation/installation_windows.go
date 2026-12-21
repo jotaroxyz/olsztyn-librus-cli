@@ -64,11 +64,11 @@ func (registryPathStore) remove() error {
 		return err
 	}
 	defer key.Close()
-	if err := key.DeleteValue("Path"); errors.Is(err, registry.ErrNotExist) {
+	err = key.DeleteValue("Path")
+	if errors.Is(err, registry.ErrNotExist) {
 		return nil
-	} else {
-		return err
 	}
+	return err
 }
 
 func HasLegacyPathConflict() (bool, error) {
@@ -160,7 +160,7 @@ var (
 )
 
 func validateConversionPaths(legacyDir, currentDir, executable string) error {
-	if legacyDir == "" || currentDir == "" || !filepath.IsAbs(legacyDir) || !filepath.IsAbs(currentDir) {
+	if !filepath.IsAbs(legacyDir) || !filepath.IsAbs(currentDir) {
 		return errUnsafeInstallationPath
 	}
 	legacyDir = filepath.Clean(legacyDir)
@@ -168,13 +168,11 @@ func validateConversionPaths(legacyDir, currentDir, executable string) error {
 	if pathWithin(legacyDir, currentDir) || pathWithin(currentDir, legacyDir) {
 		return errUnsafeInstallationPath
 	}
-	if executable != "" {
-		if !filepath.IsAbs(executable) {
-			return errUnsafeInstallationPath
-		}
-		if pathWithin(executable, legacyDir) {
-			return errRunningLegacyInstall
-		}
+	if executable != "" && !filepath.IsAbs(executable) {
+		return errUnsafeInstallationPath
+	}
+	if pathWithin(executable, legacyDir) {
+		return errRunningLegacyInstall
 	}
 	return nil
 }
@@ -187,13 +185,8 @@ func pathWithin(path, parent string) bool {
 }
 
 func hasPathEntry(value, target string) bool {
-	target = normalizePathEntry(target)
-	for _, entry := range splitPathEntries(value) {
-		if strings.EqualFold(normalizePathEntry(entry), target) {
-			return true
-		}
-	}
-	return false
+	_, removed := removePathEntry(value, target)
+	return removed
 }
 
 func removePathEntry(value, target string) (string, bool) {

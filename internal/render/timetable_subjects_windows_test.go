@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"hash/fnv"
 	"reflect"
-	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"librus/internal/librus"
 )
@@ -56,10 +56,21 @@ func TestTimetableSubjectLabelsAndColors(t *testing.T) {
 	if len(view.colors) != 1 || view.colors[collision[0]] != colors[collision[0]] {
 		t.Fatal("cancellation changed the base subject color map")
 	}
+	blocks := timetableVisibleDayBlocks(frame, 0)
+	if len(blocks) != 2 {
+		t.Fatalf("Monday blocks=%#v; want canceled and replacement lessons", blocks)
+	}
+	canceledTop, canceledBottom := 6+blocks[0].firstRow-1, 6+blocks[0].lastRow+1
+	baseTop, baseBottom := 6+blocks[1].firstRow-1, 6+blocks[1].lastRow+1
 	for _, span := range view.spans {
-		want := colors[collision[0]]
-		if span.y < 6+view.blocks[0].y+len(view.blocks[0].lines)+2 {
+		var want timetableColor
+		switch {
+		case span.y >= canceledTop && span.y <= canceledBottom:
 			want = timetableColor{bg: 0x303030, fg: 0xcccccc}
+		case span.y >= baseTop && span.y <= baseBottom:
+			want = colors[collision[0]]
+		default:
+			t.Fatalf("span outside lesson blocks: %#v", span)
 		}
 		if span.color != want {
 			t.Fatalf("repeated subject color=%#v; want %#v", span.color, want)
@@ -198,9 +209,10 @@ func TestTimetableDisplayPairing(t *testing.T) {
 	days := timetableWeek()[:1]
 	days[0].Slots = [][]librus.PlanLesson{{old}, {next}}
 	view := &timetableView{days: days}
-	view.layout(40)
-	if len(view.blocks) != 2 || strings.Join(timetableTexts(view.blocks[1].lines), "|") != "Fizyka|08:00 - 08:45" {
-		t.Fatalf("guessed an original across slots: %#v", view.blocks)
+	frame := view.draw(40, 20)
+	blocks := timetableVisibleDayBlocks(frame, 0)
+	if len(view.items) != 2 || len(blocks) != 2 || !reflect.DeepEqual(blocks[1].lines, []string{"Fizyka", "08:00 - 08:45"}) {
+		t.Fatalf("guessed an original across slots: %#v", blocks)
 	}
 }
 
@@ -211,8 +223,26 @@ func TestTimetablePairLabelsIncludeBothSubjects(t *testing.T) {
 	days := timetableWeek()[:1]
 	days[0].Slots = [][]librus.PlanLesson{{old, next}}
 	view := &timetableView{days: days}
-	view.layout(40)
-	if len(view.blocks) != 1 || view.blocks[0].lines[0] != (timetableLine{text: "MSTO MSTA", strike: 4}) {
-		t.Fatalf("paired labels did not disambiguate both subjects: %#v", view.blocks)
+	frame := view.draw(40, 20)
+	if len(view.items) != 1 {
+		t.Fatalf("paired labels produced %d items", len(view.items))
+	}
+	blocks := timetableVisibleDayBlocks(frame, 0)
+	if len(blocks) != 1 || len(blocks[0].lines) == 0 || blocks[0].lines[0] != "MSTO MSTA" {
+		t.Fatalf("paired labels did not disambiguate both subjects: %#v", blocks)
+	}
+	struck := 0
+	for _, span := range view.spans {
+		if span.strikeEnd <= span.strikeStart {
+			continue
+		}
+		struck++
+		chars := utf16.Encode([]rune(span.text))
+		if span.strikeStart != 1 || span.strikeEnd != 5 || string(utf16.Decode(chars[span.strikeStart:span.strikeEnd])) != "MSTO" {
+			t.Fatalf("paired label strike=%d..%d span=%#v", span.strikeStart, span.strikeEnd, span)
+		}
+	}
+	if struck != 1 {
+		t.Fatalf("paired label strike spans=%d; want 1", struck)
 	}
 }

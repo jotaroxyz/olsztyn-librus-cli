@@ -48,11 +48,11 @@ func freeBlob(b dataBlob) {
 	}
 }
 
-func seal(plain []byte) ([]byte, error) {
-	in := newBlob(plain)
+func crypt(proc *syscall.LazyProc, input, prefix []byte) ([]byte, error) {
+	in := newBlob(input)
 	ent := newBlob(entropy)
 	var out dataBlob
-	ok, _, err := procProtect.Call(
+	ok, _, err := proc.Call(
 		uintptr(unsafe.Pointer(&in)),
 		0,
 		uintptr(unsafe.Pointer(&ent)),
@@ -61,37 +61,29 @@ func seal(plain []byte) ([]byte, error) {
 		cryptProtectUIForbidden,
 		uintptr(unsafe.Pointer(&out)),
 	)
-	runtime.KeepAlive(plain)
+	runtime.KeepAlive(input)
 	runtime.KeepAlive(entropy)
 	if ok == 0 {
 		return nil, err
 	}
 	defer freeBlob(out)
-	blob := append([]byte(magic), out.bytes()...)
-	return blob, nil
+	data := out.bytes()
+	if data == nil && prefix == nil {
+		return nil, nil
+	}
+	result := make([]byte, len(prefix)+len(data))
+	copy(result, prefix)
+	copy(result[len(prefix):], data)
+	return result, nil
+}
+
+func seal(plain []byte) ([]byte, error) {
+	return crypt(procProtect, plain, []byte(magic))
 }
 
 func open(blob []byte) ([]byte, error) {
 	if len(blob) < len(magic) || string(blob[:len(magic)]) != magic {
 		return nil, ErrSessionCorrupt
 	}
-	in := newBlob(blob[len(magic):])
-	ent := newBlob(entropy)
-	var out dataBlob
-	ok, _, err := procUnprotect.Call(
-		uintptr(unsafe.Pointer(&in)),
-		0,
-		uintptr(unsafe.Pointer(&ent)),
-		0,
-		0,
-		cryptProtectUIForbidden,
-		uintptr(unsafe.Pointer(&out)),
-	)
-	runtime.KeepAlive(blob)
-	runtime.KeepAlive(entropy)
-	if ok == 0 {
-		return nil, err
-	}
-	defer freeBlob(out)
-	return append([]byte(nil), out.bytes()...), nil
+	return crypt(procUnprotect, blob[len(magic):], nil)
 }

@@ -17,10 +17,7 @@ import (
 	"librus/internal/render"
 )
 
-func runLogin(cmd commandDescriptor, ctx context.Context, deps Deps, args []string, out, errOut io.Writer) int {
-	if done, code := parseFlags(commandFlags(cmd.name), args, cmd.usage, out, errOut); done {
-		return code
-	}
+func runLogin(_ commandDescriptor, ctx context.Context, deps Deps, _ []string, out, errOut io.Writer) int {
 	if deps.Store == nil || deps.Login == nil {
 		return missingDependency(errOut, "logowanie")
 	}
@@ -61,9 +58,6 @@ func runLogin(cmd commandDescriptor, ctx context.Context, deps Deps, args []stri
 
 func confirm(ctx context.Context, input io.Reader, promptTo io.Writer, prompt string, accepted ...string) bool {
 	fmt.Fprint(promptTo, prompt)
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	answer := make(chan string, 1)
 	go func() {
 		scanner := bufio.NewScanner(input)
@@ -82,10 +76,7 @@ func confirm(ctx context.Context, input io.Reader, promptTo io.Writer, prompt st
 	}
 }
 
-func runLogout(cmd commandDescriptor, _ context.Context, deps Deps, args []string, out, errOut io.Writer) int {
-	if done, code := parseFlags(commandFlags(cmd.name), args, cmd.usage, out, errOut); done {
-		return code
-	}
+func runLogout(_ commandDescriptor, _ context.Context, deps Deps, _ []string, out, errOut io.Writer) int {
 	if deps.Store == nil {
 		return missingDependency(errOut, "sesja")
 	}
@@ -167,10 +158,7 @@ func runFrekwencja(cmd commandDescriptor, ctx context.Context, deps Deps, args [
 	return reportRenderError(errOut, render.Attendance(out, report, f.scope, colorEnabled(out)))
 }
 
-func runUpdate(cmd commandDescriptor, ctx context.Context, deps Deps, args []string, out, errOut io.Writer) int {
-	if done, code := parseFlags(commandFlags(cmd.name), args, cmd.usage, out, errOut); done {
-		return code
-	}
+func runUpdate(_ commandDescriptor, ctx context.Context, deps Deps, _ []string, out, errOut io.Writer) int {
 	if ctx.Err() != nil {
 		return ExitInterrupted
 	}
@@ -205,7 +193,7 @@ func runUninstall(cmd commandDescriptor, ctx context.Context, deps Deps, args []
 		return code
 	}
 
-	if !*yes && !confirm(nil, deps.stdin(), out, "To usunie program librus i wszystkie jego dane (sesję). Kontynuować? [t/N] ", "t", "tak", "y", "yes") {
+	if !*yes && !confirm(context.Background(), deps.stdin(), out, "To usunie program librus i wszystkie jego dane (sesję). Kontynuować? [t/N] ", "t", "tak", "y", "yes") {
 		fmt.Fprintln(out, "Anulowano.")
 		return 0
 	}

@@ -136,13 +136,10 @@ func (s *Store) Load() (*State, error) {
 		return nil, ErrNoSession
 	}
 	legacy, err := os.ReadFile(s.LegacyPath)
-	if err != nil {
-		return nil, ErrNoSession
-	}
 	var old struct {
 		Cookies []Cookie `json:"cookies"`
 	}
-	if err := json.Unmarshal(legacy, &old); err != nil {
+	if err != nil || json.Unmarshal(legacy, &old) != nil {
 		return nil, ErrNoSession
 	}
 	state := NewState("", old.Cookies)

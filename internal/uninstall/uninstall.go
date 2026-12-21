@@ -3,6 +3,7 @@
 package uninstall
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -67,10 +68,7 @@ func findUninstaller(dir string) (string, error) {
 }
 
 func launch(uninstaller string) error {
-	shell := os.Getenv("ComSpec")
-	if shell == "" {
-		shell = "cmd.exe"
-	}
+	shell := cmp.Or(os.Getenv("ComSpec"), "cmd.exe")
 	script, err := os.CreateTemp("", "librus-uninstall-*.cmd")
 	if err != nil {
 		return err
@@ -78,9 +76,7 @@ func launch(uninstaller string) error {
 	path := script.Name()
 	content := fmt.Sprintf("@echo off\r\nping -n 3 127.0.0.1 >nul\r\n\"%s\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART\r\ndel \"%%~f0\" >nul 2>&1\r\n", uninstaller)
 	_, err = script.WriteString(content)
-	if closeErr := script.Close(); err == nil {
-		err = closeErr
-	}
+	err = cmp.Or(err, script.Close())
 	if err != nil {
 		os.Remove(path)
 		return err

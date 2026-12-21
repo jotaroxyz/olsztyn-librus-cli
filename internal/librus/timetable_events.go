@@ -21,7 +21,7 @@ func (c *Client) EnrichSchedule(ctx context.Context, days []PlanDay) ([]PlanDay,
 		byDate[day.Date.Format(dateLayout)] = i
 	}
 
-	events, err := homeWorks[homeWorkEvent](c, ctx)
+	events, err := apiList[homeWorkEvent](c, ctx, "HomeWorks", "HomeWorks")
 	if fatal := enrichmentError(ctx, err); fatal != nil {
 		return nil, fatal
 	}

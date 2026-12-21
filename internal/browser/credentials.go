@@ -38,7 +38,7 @@ func loginContinuation(raw string) bool {
 		return false
 	}
 	return strings.EqualFold(u.Hostname(), "synergia.edukacja.olsztyn.eu") ||
-		strings.EqualFold(u.Hostname(), loginHost) && !trustedLoginURL(raw) && !strings.Contains(strings.ToLower(u.Path), "/account/")
+		strings.EqualFold(u.Hostname(), loginHost) && u.EscapedPath() != loginPath && !strings.Contains(strings.ToLower(u.Path), "/account/")
 }
 
 func postedCredentials(request *network.Request) *session.Credentials {

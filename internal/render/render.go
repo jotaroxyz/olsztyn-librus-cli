@@ -148,10 +148,9 @@ func warningText(w librus.Warning) string {
 
 func shadeFor(row librus.Row, yellowFrom, greenFrom int) string {
 	tenths, ok := librus.PercentTenths(row)
-	if !ok {
-		return ""
-	}
 	switch {
+	case !ok:
+		return ""
 	case tenths >= greenFrom:
 		return green
 	case tenths >= yellowFrom:

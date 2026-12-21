@@ -77,12 +77,12 @@ func TestTimetableEventsAndWarnings(t *testing.T) {
 
 func TestTimetableEventSubjectDoesNotGuess(t *testing.T) {
 	event := librus.PlanEvent{SubjectID: "7"}
-	days := []librus.PlanDay{{Slots: [][]librus.PlanLesson{{{SubjectID: "7", Subject: "Biologia"}, {SubjectID: "7", Subject: "Fizyka"}}}}}
-	if got := timetableEventSubject(event, days); got != "" {
+	subjects := timetableEventSubjects([]librus.PlanDay{{Slots: [][]librus.PlanLesson{{{SubjectID: "7", Subject: "Biologia"}, {SubjectID: "7", Subject: "Fizyka"}}}}})
+	if got := timetableEventSubject(event, subjects); got != "" {
 		t.Fatalf("conflicting subject resolved as %q", got)
 	}
 	event.SubjectID = ""
-	if got := timetableEventSubject(event, days); got != "" {
+	if got := timetableEventSubject(event, subjects); got != "" {
 		t.Fatalf("missing subject id resolved as %q", got)
 	}
 	for _, tc := range []struct {

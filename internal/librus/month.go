@@ -14,24 +14,25 @@ type monthEntry struct {
 }
 
 var monthTable = []monthEntry{
-	{time.January, "styczeń", []string{"styczeń", "styczen", "sty", "january", "jan"}},
-	{time.February, "luty", []string{"luty", "lut", "february", "feb"}},
-	{time.March, "marzec", []string{"marzec", "mar", "march"}},
-	{time.April, "kwiecień", []string{"kwiecień", "kwiecien", "kwi", "april", "apr"}},
-	{time.May, "maj", []string{"maj", "may"}},
-	{time.June, "czerwiec", []string{"czerwiec", "cze", "june", "jun"}},
-	{time.July, "lipiec", []string{"lipiec", "lip", "july", "jul"}},
-	{time.August, "sierpień", []string{"sierpień", "sierpien", "sie", "august", "aug"}},
-	{time.September, "wrzesień", []string{"wrzesień", "wrzesien", "wrz", "september", "sep"}},
-	{time.October, "październik", []string{"październik", "pazdziernik", "paz", "october", "oct"}},
-	{time.November, "listopad", []string{"listopad", "lis", "november", "nov"}},
-	{time.December, "grudzień", []string{"grudzień", "grudzien", "gru", "december", "dec"}},
+	{time.January, "styczeń", []string{"styczen", "sty", "january", "jan"}},
+	{time.February, "luty", []string{"lut", "february", "feb"}},
+	{time.March, "marzec", []string{"mar", "march"}},
+	{time.April, "kwiecień", []string{"kwiecien", "kwi", "april", "apr"}},
+	{time.May, "maj", []string{"may"}},
+	{time.June, "czerwiec", []string{"cze", "june", "jun"}},
+	{time.July, "lipiec", []string{"lip", "july", "jul"}},
+	{time.August, "sierpień", []string{"sierpien", "sie", "august", "aug"}},
+	{time.September, "wrzesień", []string{"wrzesien", "wrz", "september", "sep"}},
+	{time.October, "październik", []string{"pazdziernik", "paz", "october", "oct"}},
+	{time.November, "listopad", []string{"lis", "november", "nov"}},
+	{time.December, "grudzień", []string{"grudzien", "gru", "december", "dec"}},
 }
 
 var monthNames = map[string]time.Month{}
 
 func init() {
 	for _, entry := range monthTable {
+		monthNames[entry.namePL] = entry.month
 		for _, alias := range entry.aliases {
 			monthNames[alias] = entry.month
 		}

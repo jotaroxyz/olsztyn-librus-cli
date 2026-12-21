@@ -15,27 +15,26 @@ type SchoolYear struct {
 }
 
 func (c *Client) SchoolYear(ctx context.Context) (*SchoolYear, error) {
-	id, err := getAPI(c, ctx, gatewayPrefix+"Me", func(body []byte) (*string, error) {
+	id, err := getAPI(c, ctx, gatewayPrefix+"Me", func(body []byte) (string, error) {
 		var res struct {
 			Me struct {
 				Class ID
 			}
 		}
 		if err := json.Unmarshal(body, &res); err != nil {
-			return nil, ErrSchoolCalendar
+			return "", ErrSchoolCalendar
 		}
 		n, err := strconv.ParseUint(string(res.Me.Class.Id), 10, 64)
 		if err != nil || n == 0 {
-			return nil, ErrSchoolCalendar
+			return "", ErrSchoolCalendar
 		}
-		id := strconv.FormatUint(n, 10)
-		return &id, nil
+		return strconv.FormatUint(n, 10), nil
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	return getAPI(c, ctx, gatewayPrefix+"Classes/"+*id, func(body []byte) (*SchoolYear, error) {
+	return getAPI(c, ctx, gatewayPrefix+"Classes/"+id, func(body []byte) (*SchoolYear, error) {
 		var res struct {
 			Class struct {
 				BeginSchoolYear  string

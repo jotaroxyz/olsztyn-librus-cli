@@ -325,8 +325,7 @@ func getAPI[T any](c *Client, ctx context.Context, path string, decode func([]by
 	}()
 	fetched, resp, target := c.fetch(ctx, path, false)
 	if fetched.err == nil {
-		value, err = decode(fetched.body)
-		return value, err
+		return decode(fetched.body)
 	}
 	auth, expired := fetched.err.(*AuthError)
 	if !expired || (auth.Code != tokenExpiredCode && auth.Code != "") ||

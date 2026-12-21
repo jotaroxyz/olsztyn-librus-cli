@@ -49,10 +49,6 @@ type homeWorkCategory struct {
 	Name string
 }
 
-func homeWorks[T any](c *Client, ctx context.Context) ([]T, error) {
-	return apiList[T](c, ctx, "HomeWorks", "HomeWorks")
-}
-
 func homeWorkCategoryNames(ctx context.Context, c *Client) (map[FlexID]string, error) {
 	categories, err := apiList[homeWorkCategory](c, ctx, "HomeWorks/Categories", "Categories")
 	if err != nil {
@@ -68,7 +64,7 @@ func homeWorkCategoryNames(ctx context.Context, c *Client) (map[FlexID]string, e
 }
 
 func (c *Client) Exams(ctx context.Context, day time.Time) ([]Exam, error) {
-	events, err := homeWorks[homeWorkEvent](c, ctx)
+	events, err := apiList[homeWorkEvent](c, ctx, "HomeWorks", "HomeWorks")
 	if err != nil {
 		return nil, err
 	}

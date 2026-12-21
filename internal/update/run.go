@@ -1,6 +1,7 @@
 package update
 
 import (
+	"cmp"
 	"context"
 	"regexp"
 )
@@ -12,10 +13,7 @@ func run(ctx context.Context, current string, open func(context.Context, string)
 		return "", err
 	}
 	tag, err := fetchReleaseTag(ctx, true)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return "", ctxErr
-	}
-	if err != nil {
+	if err = cmp.Or(ctx.Err(), err); err != nil {
 		return "", err
 	}
 	if _, ok := parseVersion(tag); !ok || !releaseTagPattern.MatchString(tag) {

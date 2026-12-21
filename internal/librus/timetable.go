@@ -1,6 +1,7 @@
 package librus
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -38,11 +39,11 @@ type planEntry struct {
 
 func (c *Client) Schedule(ctx context.Context, day time.Time, oneDay bool) ([]PlanDay, error) {
 	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, day.Location())
-	first, count := day.AddDate(0, 0, -((int(day.Weekday())+6)%7)), 7
 	if oneDay {
-		first, count = day, 1
+		return c.scheduleDays(ctx, day, 1)
 	}
-	return c.scheduleDays(ctx, first, count)
+	first := day.AddDate(0, 0, -((int(day.Weekday()) + 6) % 7))
+	return c.scheduleDays(ctx, first, 7)
 }
 
 func (c *Client) ScheduleRange(ctx context.Context, first, last time.Time) ([]PlanDay, error) {
@@ -132,10 +133,7 @@ func (c *Client) scheduleDays(ctx context.Context, first time.Time, count int) (
 					}
 					teachers[teacherID] = teacher
 				}
-				room := strings.TrimSpace(entry.Classroom.Name)
-				if room == "" {
-					room = strings.TrimSpace(entry.Classroom.Symbol)
-				}
+				room := cmp.Or(strings.TrimSpace(entry.Classroom.Name), strings.TrimSpace(entry.Classroom.Symbol))
 				lessons = append(lessons, PlanLesson{
 					LessonNo: entry.LessonNo, SubjectID: entry.Subject.Id, HourFrom: entry.HourFrom, HourTo: entry.HourTo,
 					Subject: name, Room: room, Teacher: teacher, IsCanceled: entry.IsCanceled, IsSubstitutionClass: entry.IsSubstitutionClass,

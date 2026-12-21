@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -35,21 +36,12 @@ type Deps struct {
 }
 
 func (d Deps) stdin() io.Reader {
-	if d.Stdin == nil {
-		return os.Stdin
-	}
-	return d.Stdin
+	return cmp.Or[io.Reader](d.Stdin, os.Stdin)
 }
 
 func Run(ctx context.Context, args []string, deps Deps) int {
-	out := deps.Stdout
-	if out == nil {
-		out = os.Stdout
-	}
-	errOut := deps.Stderr
-	if errOut == nil {
-		errOut = os.Stderr
-	}
+	out := cmp.Or[io.Writer](deps.Stdout, os.Stdout)
+	errOut := cmp.Or[io.Writer](deps.Stderr, os.Stderr)
 
 	if len(args) > 0 {
 		if cmd, ok := lookupCommand(args[0]); ok && cmd.beforeConflictCheck {
@@ -102,18 +94,18 @@ var commands []commandDescriptor
 
 func init() {
 	commands = []commandDescriptor{
-		{name: "login", summary: "Zaloguj się przez przeglądarkę i zapisz sesję", handler: runLogin, usage: plainUsage("login")},
-		{name: "logout", summary: "Usuń zapisaną sesję", handler: runLogout, usage: plainUsage("logout")},
+		{name: "login", summary: "Zaloguj się przez przeglądarkę i zapisz sesję", handler: flagless(runLogin), usage: plainUsage("login")},
+		{name: "logout", summary: "Usuń zapisaną sesję", handler: flagless(runLogout), usage: plainUsage("logout")},
 		{name: "frekwencja", summary: "Pokaż frekwencję", handler: runFrekwencja, usage: frekwencjaUsage},
 		{name: "grades", summary: "Pokaż oceny", handler: runGrades, usage: func(w io.Writer) { schoolUsage(w, "grades") }},
 		{name: "timetable", summary: "Pokaż plan tygodnia (z --tomorrow: jutro, z --d: wybrany zakres)", handler: runTimetableCmd, usage: func(w io.Writer) { schoolUsage(w, "timetable") }},
-		{name: "exams", summary: "Pokaż nadchodzące sprawdziany i egzaminy", handler: runExams, usage: func(w io.Writer) { schoolUsage(w, "exams") }},
-		{name: "homework", summary: "Pokaż zadania domowe według terminu oddania", handler: runHomework, usage: func(w io.Writer) { schoolUsage(w, "homework") }},
-		{name: "update", summary: "Pobierz i zainstaluj nowszą wersję", skipsUpdateNotice: true, handler: runUpdate, usage: updateUsage},
+		{name: "exams", summary: "Pokaż nadchodzące sprawdziany i egzaminy", handler: flagless(runExams), usage: func(w io.Writer) { schoolUsage(w, "exams") }},
+		{name: "homework", summary: "Pokaż zadania domowe według terminu oddania", handler: flagless(runHomework), usage: func(w io.Writer) { schoolUsage(w, "homework") }},
+		{name: "update", summary: "Pobierz i zainstaluj nowszą wersję", skipsUpdateNotice: true, handler: flagless(runUpdate), usage: updateUsage},
 		{name: "uninstall", summary: "Usuń program i wszystkie dane", skipsUpdateNotice: true, handler: runUninstall, usage: uninstallUsage},
 		{name: "help", summary: "Pokaż tę pomoc", help: true, skipsUpdateNotice: true, handler: runHelp, usage: usage},
 		{name: "--version", aliases: []string{"-version"}, summary: "Pokaż wersję", global: true, handler: runVersion},
-		{name: "--convert", summary: "Usuń starą instalację i jej wpisy PATH", global: true, beforeConflictCheck: true, skipsUpdateNotice: true, handler: runConvert, usage: plainUsage("--convert")},
+		{name: "--convert", summary: "Usuń starą instalację i jej wpisy PATH", global: true, beforeConflictCheck: true, skipsUpdateNotice: true, handler: flagless(runConvert), usage: plainUsage("--convert")},
 		{name: "--help", aliases: []string{"-h"}, summary: "Pokaż pomoc", global: true, help: true, skipsUpdateNotice: true, handler: runHelp, usage: usage},
 	}
 }
@@ -125,6 +117,15 @@ func lookupCommand(name string) (commandDescriptor, bool) {
 		}
 	}
 	return commandDescriptor{}, false
+}
+
+func flagless(handler commandHandler) commandHandler {
+	return func(cmd commandDescriptor, ctx context.Context, deps Deps, args []string, out, errOut io.Writer) int {
+		if done, code := parseFlags(commandFlags(cmd.name), args, cmd.usage, out, errOut); done {
+			return code
+		}
+		return handler(cmd, ctx, deps, nil, out, errOut)
+	}
 }
 
 func dispatch(cmd commandDescriptor, known bool, ctx context.Context, deps Deps, args []string, out, errOut io.Writer) int {
@@ -146,10 +147,7 @@ func runHelp(_ commandDescriptor, _ context.Context, _ Deps, _ []string, out, _ 
 	return 0
 }
 
-func runConvert(cmd commandDescriptor, ctx context.Context, deps Deps, args []string, out, errOut io.Writer) int {
-	if done, code := parseFlags(commandFlags(cmd.name), args, cmd.usage, out, errOut); done {
-		return code
-	}
+func runConvert(_ commandDescriptor, ctx context.Context, deps Deps, _ []string, out, errOut io.Writer) int {
 	if deps.ConvertInstallation == nil {
 		return missingDependency(errOut, "konwersja instalacji")
 	}

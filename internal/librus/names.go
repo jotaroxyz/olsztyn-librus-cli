@@ -36,7 +36,6 @@ func resolveNames(ctx context.Context, fetcher Fetcher, records []Attendance, de
 	}
 
 	candidates := maps.Clone(unresolved)
-	fallback := map[FlexID]string{}
 	weeks, idsByWeek := fallbackWeeks(records, candidates)
 	fetched := false
 	for _, week := range weeks {
@@ -69,16 +68,12 @@ func resolveNames(ctx context.Context, fetcher Fetcher, records []Attendance, de
 		for _, entry := range timetable {
 			id, name := entry.Lesson.Id, strings.TrimSpace(entry.Subject.Name)
 			if candidates[id] && name != "" {
-				addUnique(fallback, id, name)
+				addUnique(names, id, name)
 				delete(unresolved, id)
 			}
 		}
 	}
-	for id, name := range fallback {
-		if name != "" {
-			names[id] = name
-		}
-	}
+	maps.DeleteFunc(names, func(_ FlexID, name string) bool { return name == "" })
 	return names, warnings, ctx.Err()
 }
 

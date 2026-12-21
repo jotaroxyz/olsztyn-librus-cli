@@ -44,19 +44,15 @@ func parseTimetableDate(value string, location *time.Location) (time.Time, bool)
 			return makeTimetableDate(year, month, day, location)
 		}
 	}
-	separator := byte(0)
-	for i := range value {
-		if value[i] == '/' || value[i] == '.' || value[i] == '-' {
-			if separator != 0 && separator != value[i] {
-				return time.Time{}, false
-			}
-			separator = value[i]
-		}
-	}
-	if separator == 0 || strings.Count(value, string(separator)) != 2 {
+	i := strings.IndexAny(value, "/.-")
+	if i < 0 {
 		return time.Time{}, false
 	}
-	parts := strings.Split(value, string(separator))
+	separator := value[i : i+1]
+	if strings.Count(value, separator) != 2 {
+		return time.Time{}, false
+	}
+	parts := strings.Split(value, separator)
 	if len(parts) != 3 || len(parts[0]) < 1 || len(parts[0]) > 2 || len(parts[1]) < 1 || len(parts[1]) > 2 || (len(parts[2]) != 2 && len(parts[2]) != 4) {
 		return time.Time{}, false
 	}

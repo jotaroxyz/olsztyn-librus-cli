@@ -175,8 +175,7 @@ func login(ctx context.Context, credentials *session.Credentials) (*session.Stat
 				if !submitted || !confirmed {
 					return nil, errStoredCredentials
 				}
-				copy := *credentials
-				state.Credentials = &copy
+				state.Credentials = credentials
 			}
 			return state, nil
 		} else if errors.Is(err, librus.ErrUnauthorized) {

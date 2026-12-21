@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -125,15 +126,7 @@ func IsNewer(current, latest string) bool {
 		return false
 	}
 	lat, ok := parseVersion(latest)
-	if !ok {
-		return false
-	}
-	for i := range cur {
-		if lat[i] != cur[i] {
-			return lat[i] > cur[i]
-		}
-	}
-	return false
+	return ok && slices.Compare(cur[:], lat[:]) < 0
 }
 
 func parseVersion(v string) ([3]int, bool) {
