@@ -18,14 +18,15 @@ import (
 	"librus/internal/update"
 )
 
+func wrap(err error, message string) error {
+	if err != nil {
+		return fmt.Errorf("%s: %w", message, err)
+	}
+	return nil
+}
+
 func Run(ctx context.Context, store *session.Store) error {
-	var errs []error
-	if err := removeData(store); err != nil {
-		errs = append(errs, err)
-	}
-	if err := browser.CleanupProfiles(); err != nil {
-		errs = append(errs, fmt.Errorf("nie można usunąć profilu przeglądarki: %w", err))
-	}
+	errs := []error{removeData(store), wrap(browser.CleanupProfiles(), "nie można usunąć profilu przeglądarki")}
 
 	if err := ctx.Err(); err != nil {
 		return errors.Join(append(errs, err)...)
@@ -39,23 +40,15 @@ func Run(ctx context.Context, store *session.Store) error {
 	if err != nil {
 		return errors.Join(append(errs, fmt.Errorf("%w: %s", err, filepath.Dir(executable)))...)
 	}
-	if err := launch(uninstaller); err != nil {
-		errs = append(errs, fmt.Errorf("nie można uruchomić deinstalatora: %w", err))
-	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, wrap(launch(uninstaller), "nie można uruchomić deinstalatora"))...)
 }
 
 func removeData(store *session.Store) error {
-	var errs []error
+	var err error
 	if store != nil {
-		if err := store.Delete(); err != nil {
-			errs = append(errs, fmt.Errorf("nie można usunąć sesji: %w", err))
-		}
+		err = wrap(store.Delete(), "nie można usunąć sesji")
 	}
-	if err := update.RemoveCache(); err != nil {
-		errs = append(errs, fmt.Errorf("nie można usunąć danych aktualizacji: %w", err))
-	}
-	return errors.Join(errs...)
+	return errors.Join(err, wrap(update.RemoveCache(), "nie można usunąć danych aktualizacji"))
 }
 
 func findUninstaller(dir string) (string, error) {

@@ -18,11 +18,6 @@ import (
 
 const handoffFixtureEnv = "LIBRUS_UPDATE_TEST_FIXTURE"
 
-type handoffFixture struct {
-	PID  int
-	Args []string
-}
-
 func TestMain(m *testing.M) {
 	if os.Getenv(handoffFixtureEnv) == "" {
 		os.Exit(m.Run())
@@ -36,7 +31,7 @@ func TestMain(m *testing.M) {
 		}
 	}
 	report := filepath.Dir(filepath.Dir(os.Args[0]))
-	data, _ := json.Marshal(handoffFixture{PID: os.Getpid(), Args: os.Args[1:]})
+	data, _ := json.Marshal(os.Args[1:])
 	if err := os.WriteFile(filepath.Join(report, "started.tmp"), data, 0o600); err != nil {
 		os.Exit(3)
 	}
@@ -145,12 +140,12 @@ func TestInstallerCommandExecutes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var fixture handoffFixture
-			if err := json.Unmarshal(data, &fixture); err != nil {
+			var args []string
+			if err := json.Unmarshal(data, &args); err != nil {
 				t.Fatal(err)
 			}
-			if strings.Join(fixture.Args, " ") != "/SILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS" {
-				t.Fatalf("installer args=%q", fixture.Args)
+			if strings.Join(args, " ") != "/SILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS" {
+				t.Fatalf("installer args=%q", args)
 			}
 			if _, err := os.Stat(dir); !os.IsNotExist(err) {
 				t.Fatalf("staging not removed: %v", err)

@@ -11,25 +11,25 @@ import (
 	"librus/internal/session"
 )
 
-func testClient(t *testing.T, handler http.Handler) (*Client, func()) {
+func testClient(t *testing.T, handler http.Handler) *Client {
 	t.Helper()
 	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
 	return &Client{
 		BaseURL:   server.URL,
 		UserAgent: "test-ua",
 		HTTP:      server.Client(),
-	}, server.Close
+	}
 }
 
 func TestCookieHeaderAndAttendances(t *testing.T) {
 	var gotCookie, gotUA string
-	client, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotCookie = r.Header.Get("Cookie")
 		gotUA = r.Header.Get("User-Agent")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"Attendances":[]}`))
 	}))
-	defer closeServer()
 
 	client.Cookies = []session.Cookie{
 		{Name: "a", Value: "1", Domain: "127.0.0.1"},
@@ -54,11 +54,10 @@ func TestCookieHeaderAndAttendances(t *testing.T) {
 }
 
 func TestUnauthorizedCode(t *testing.T) {
-	client, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"Status":"Error","Code":"TokenIsExpired"}`))
 	}))
-	defer closeServer()
 
 	_, err := client.Attendances(context.Background())
 	if !errors.Is(err, ErrUnauthorized) {
@@ -71,10 +70,9 @@ func TestUnauthorizedCode(t *testing.T) {
 }
 
 func TestForbiddenIsNotAuth(t *testing.T) {
-	client, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 	}))
-	defer closeServer()
 
 	_, err := client.Attendances(context.Background())
 	if errors.Is(err, ErrUnauthorized) {
@@ -87,14 +85,13 @@ func TestForbiddenIsNotAuth(t *testing.T) {
 }
 
 func TestTimetablesShapes(t *testing.T) {
-	client, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"Timetable":{
 			"Monday":[[{"Lesson":{"Id":10},"Subject":{"Name":"Biologia"}}]],
 			"Tuesday":[{"Lesson":{"Id":20},"Subject":{"Name":"Fizyka"}}]
 		}}`))
 	}))
-	defer closeServer()
 
 	timetable, err := client.Timetables(context.Background(), "2026-11-02")
 	if err != nil {

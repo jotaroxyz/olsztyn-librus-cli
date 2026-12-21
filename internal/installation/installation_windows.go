@@ -44,10 +44,7 @@ func (registryPathStore) read() (string, error) {
 }
 
 func (registryPathStore) write(value string) error {
-	key, err := registry.OpenKey(registry.CURRENT_USER, environmentKey, registry.SET_VALUE)
-	if errors.Is(err, registry.ErrNotExist) {
-		key, _, err = registry.CreateKey(registry.CURRENT_USER, environmentKey, registry.SET_VALUE)
-	}
+	key, _, err := registry.CreateKey(registry.CURRENT_USER, environmentKey, registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
@@ -64,16 +61,14 @@ func (registryPathStore) remove() error {
 		return err
 	}
 	defer key.Close()
-	err = key.DeleteValue("Path")
-	if errors.Is(err, registry.ErrNotExist) {
-		return nil
+	if err := key.DeleteValue("Path"); err != nil && !errors.Is(err, registry.ErrNotExist) {
+		return err
 	}
-	return err
+	return nil
 }
 
 func HasLegacyPathConflict() (bool, error) {
-	store := registryPathStore{}
-	stored, err := store.read()
+	stored, err := registryPathStore{}.read()
 	if err != nil {
 		return false, err
 	}
@@ -107,9 +102,6 @@ func convert(ctx context.Context, store pathStore, legacyDir, currentDir, execut
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := validateConversionPaths(legacyDir, currentDir, executable); err != nil {
-		return err
-	}
 	value, err := store.read()
 	if err != nil {
 		return err
@@ -119,10 +111,9 @@ func convert(ctx context.Context, store pathStore, legacyDir, currentDir, execut
 	}
 
 	var errs []error
-	migrationFailed := false
-	if err := migrate(legacyDir, currentDir); err != nil {
-		migrationFailed = true
-		errs = append(errs, fmt.Errorf("przenoszenie zapisanej sesji: %w", err))
+	migrateErr := migrate(legacyDir, currentDir)
+	if migrateErr != nil {
+		errs = append(errs, fmt.Errorf("przenoszenie zapisanej sesji: %w", migrateErr))
 	}
 	if err := ctx.Err(); err != nil {
 		return errors.Join(append(errs, err)...)
@@ -143,7 +134,7 @@ func convert(ctx context.Context, store pathStore, legacyDir, currentDir, execut
 	if err := ctx.Err(); err != nil {
 		return errors.Join(append(errs, err)...)
 	}
-	if !migrationFailed {
+	if migrateErr == nil {
 		if err := removeDir(legacyDir); err != nil {
 			errs = append(errs, fmt.Errorf("usuwanie starego katalogu: %w", err))
 		}
@@ -160,15 +151,10 @@ var (
 )
 
 func validateConversionPaths(legacyDir, currentDir, executable string) error {
-	if !filepath.IsAbs(legacyDir) || !filepath.IsAbs(currentDir) {
+	if !filepath.IsAbs(legacyDir) || !filepath.IsAbs(currentDir) || executable != "" && !filepath.IsAbs(executable) {
 		return errUnsafeInstallationPath
 	}
-	legacyDir = filepath.Clean(legacyDir)
-	currentDir = filepath.Clean(currentDir)
 	if pathWithin(legacyDir, currentDir) || pathWithin(currentDir, legacyDir) {
-		return errUnsafeInstallationPath
-	}
-	if executable != "" && !filepath.IsAbs(executable) {
 		return errUnsafeInstallationPath
 	}
 	if pathWithin(executable, legacyDir) {
@@ -205,9 +191,6 @@ func removePathEntry(value, target string) (string, bool) {
 }
 
 func splitPathEntries(value string) []string {
-	if value == "" {
-		return nil
-	}
 	entries := make([]string, 0, 1)
 	start := 0
 	quoted := false

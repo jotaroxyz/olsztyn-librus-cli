@@ -36,11 +36,7 @@ func runGrades(cmd commandDescriptor, ctx context.Context, deps Deps, args []str
 	if err != nil || !render.Interactive(deps.stdin(), out) {
 		return finishSchool(ctx, errOut, err, func() error { return render.Grades(out, rows) })
 	}
-	var averages []librus.SubjectAverage
-	var averageErr error
-	if len(rows) > 0 {
-		averages, averageErr = client.AveragesFor(ctx, book)
-	}
+	averages, averageErr := client.AveragesFor(ctx, book)
 	if errors.Is(averageErr, context.Canceled) {
 		return ExitInterrupted
 	}
@@ -75,8 +71,7 @@ func runTimetableCmd(cmd commandDescriptor, ctx context.Context, deps Deps, args
 	var first, last time.Time
 	if dateSpecified {
 		var err error
-		first, last, err = parseTimetableDateRange(*dateArg, warsaw)
-		if err != nil {
+		if first, last, err = parseTimetableDateRange(*dateArg, warsaw); err != nil {
 			return fail(errOut, err.Error(), cmd.usage)
 		}
 	}
@@ -88,8 +83,7 @@ func runTimetableCmd(cmd commandDescriptor, ctx context.Context, deps Deps, args
 	var year *librus.SchoolYear
 	if dateSpecified {
 		var err error
-		year, err = client.SchoolYear(ctx)
-		if err != nil {
+		if year, err = client.SchoolYear(ctx); err != nil {
 			return reportError(errOut, err)
 		}
 	} else {
@@ -157,12 +151,10 @@ func warsawLocation(errOut io.Writer) (*time.Location, int) {
 	return location, 0
 }
 
-func loadTimetable(ctx context.Context, client *librus.Client, year *librus.SchoolYear, first, last time.Time, weekly bool) ([]librus.PlanDay, error) {
+func loadTimetable(ctx context.Context, client *librus.Client, year *librus.SchoolYear, first, last time.Time, weekly bool) (days []librus.PlanDay, err error) {
 	if year != nil && (!year.IncludesDate(first) || !year.IncludesDate(last)) {
 		return nil, errors.New("daty planu muszą mieścić się w roku szkolnym Twojej klasy")
 	}
-	var days []librus.PlanDay
-	var err error
 	if weekly {
 		days, err = client.Schedule(ctx, first, false)
 	} else {
@@ -206,8 +198,8 @@ func authClient(ctx context.Context, deps Deps, errOut io.Writer) (*librus.Clien
 			fmt.Fprintln(errOut, "Sesja wygasła. Loguję ponownie w oknie przeglądarki…")
 			copy := saved
 			fresh, err := deps.LoginWithCredentials(ctx, &copy)
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
+			if err := ctx.Err(); err != nil {
+				return nil, err
 			}
 			if errors.Is(err, context.Canceled) {
 				return nil, context.Canceled
@@ -216,8 +208,7 @@ func authClient(ctx context.Context, deps Deps, errOut io.Writer) (*librus.Clien
 				return nil, errors.New("nie udało się automatycznie zalogować; uruchom librus login")
 			}
 			replacement := *fresh
-			remembered := saved
-			replacement.Credentials = &remembered
+			replacement.Credentials = &saved
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}

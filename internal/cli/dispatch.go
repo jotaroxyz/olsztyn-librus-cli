@@ -65,10 +65,6 @@ func Run(ctx context.Context, args []string, deps Deps) int {
 		return 0
 	}
 	cmd, known := lookupCommand(args[0])
-	if known && cmd.help {
-		usage(out)
-		return 0
-	}
 	code := dispatch(cmd, known, ctx, deps, args, out, errOut)
 	if code != ExitInterrupted && !cmd.skipsUpdateNotice && deps.NotifyUpdate != nil {
 		deps.NotifyUpdate(ctx, errOut)
@@ -81,32 +77,32 @@ type commandDescriptor struct {
 	aliases             []string
 	summary             string
 	global              bool
-	help                bool
 	beforeConflictCheck bool
 	skipsUpdateNotice   bool
 	handler             commandHandler
-	usage               func(io.Writer)
 }
 
 type commandHandler func(cmd commandDescriptor, ctx context.Context, deps Deps, args []string, out, errOut io.Writer) int
+
+func (c commandDescriptor) usage(w io.Writer) { fmt.Fprint(w, usageTexts[c.name]) }
 
 var commands []commandDescriptor
 
 func init() {
 	commands = []commandDescriptor{
-		{name: "login", summary: "Zaloguj się przez przeglądarkę i zapisz sesję", handler: flagless(runLogin), usage: plainUsage("login")},
-		{name: "logout", summary: "Usuń zapisaną sesję", handler: flagless(runLogout), usage: plainUsage("logout")},
-		{name: "frekwencja", summary: "Pokaż frekwencję", handler: runFrekwencja, usage: frekwencjaUsage},
-		{name: "grades", summary: "Pokaż oceny", handler: runGrades, usage: func(w io.Writer) { schoolUsage(w, "grades") }},
-		{name: "timetable", summary: "Pokaż plan tygodnia (z --tomorrow: jutro, z --d: wybrany zakres)", handler: runTimetableCmd, usage: func(w io.Writer) { schoolUsage(w, "timetable") }},
-		{name: "exams", summary: "Pokaż nadchodzące sprawdziany i egzaminy", handler: flagless(runExams), usage: func(w io.Writer) { schoolUsage(w, "exams") }},
-		{name: "homework", summary: "Pokaż zadania domowe według terminu oddania", handler: flagless(runHomework), usage: func(w io.Writer) { schoolUsage(w, "homework") }},
-		{name: "update", summary: "Pobierz i zainstaluj nowszą wersję", skipsUpdateNotice: true, handler: flagless(runUpdate), usage: updateUsage},
-		{name: "uninstall", summary: "Usuń program i wszystkie dane", skipsUpdateNotice: true, handler: runUninstall, usage: uninstallUsage},
-		{name: "help", summary: "Pokaż tę pomoc", help: true, skipsUpdateNotice: true, handler: runHelp, usage: usage},
+		{name: "login", summary: "Zaloguj się przez przeglądarkę i zapisz sesję", handler: flagless(runLogin)},
+		{name: "logout", summary: "Usuń zapisaną sesję", handler: flagless(runLogout)},
+		{name: "frekwencja", summary: "Pokaż frekwencję", handler: runFrekwencja},
+		{name: "grades", summary: "Pokaż oceny", handler: runGrades},
+		{name: "timetable", summary: "Pokaż plan tygodnia (z --tomorrow: jutro, z --d: wybrany zakres)", handler: runTimetableCmd},
+		{name: "exams", summary: "Pokaż nadchodzące sprawdziany i egzaminy", handler: flagless(runExams)},
+		{name: "homework", summary: "Pokaż zadania domowe według terminu oddania", handler: flagless(runHomework)},
+		{name: "update", summary: "Pobierz i zainstaluj nowszą wersję", skipsUpdateNotice: true, handler: flagless(runUpdate)},
+		{name: "uninstall", summary: "Usuń program i wszystkie dane", skipsUpdateNotice: true, handler: runUninstall},
+		{name: "help", summary: "Pokaż tę pomoc", skipsUpdateNotice: true, handler: runHelp},
 		{name: "--version", aliases: []string{"-version"}, summary: "Pokaż wersję", global: true, handler: runVersion},
-		{name: "--convert", summary: "Usuń starą instalację i jej wpisy PATH", global: true, beforeConflictCheck: true, skipsUpdateNotice: true, handler: flagless(runConvert), usage: plainUsage("--convert")},
-		{name: "--help", aliases: []string{"-h"}, summary: "Pokaż pomoc", global: true, help: true, skipsUpdateNotice: true, handler: runHelp, usage: usage},
+		{name: "--convert", summary: "Usuń starą instalację i jej wpisy PATH", global: true, beforeConflictCheck: true, skipsUpdateNotice: true, handler: flagless(runConvert)},
+		{name: "--help", aliases: []string{"-h"}, summary: "Pokaż pomoc", global: true, skipsUpdateNotice: true, handler: runHelp},
 	}
 }
 

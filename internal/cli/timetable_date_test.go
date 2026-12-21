@@ -7,11 +7,17 @@ import (
 	"time"
 )
 
-func TestParseTimetableDateRange(t *testing.T) {
+func testWarsawLocation(t *testing.T) *time.Location {
+	t.Helper()
 	warsaw, err := time.LoadLocation("Europe/Warsaw")
 	if err != nil {
 		t.Fatal(err)
 	}
+	return warsaw
+}
+
+func TestParseTimetableDateRange(t *testing.T) {
+	warsaw := testWarsawLocation(t)
 	for _, tc := range []struct {
 		value, first, last string
 	}{
@@ -35,10 +41,7 @@ func TestParseTimetableDateRange(t *testing.T) {
 }
 
 func TestParseTimetableDateRangeRejectsInvalid(t *testing.T) {
-	warsaw, err := time.LoadLocation("Europe/Warsaw")
-	if err != nil {
-		t.Fatal(err)
-	}
+	warsaw := testWarsawLocation(t)
 	for _, value := range []string{
 		"", "29/02/2025", "1/2/2026junk", "1/2.2026", "2026-2-01",
 		"1/1/2026-6/1/2026", "2/1/2026-1/1/2026", "1/2/2026/3/2/2026",
@@ -52,10 +55,7 @@ func TestParseTimetableDateRangeRejectsInvalid(t *testing.T) {
 }
 
 func TestParseTimetableDateRangeDSTUsesCalendarDays(t *testing.T) {
-	warsaw, err := time.LoadLocation("Europe/Warsaw")
-	if err != nil {
-		t.Fatal(err)
-	}
+	warsaw := testWarsawLocation(t)
 	first, last, err := parseTimetableDateRange("28.03.2026-01.04.2026", warsaw)
 	if err != nil {
 		t.Fatal(err)

@@ -14,23 +14,17 @@ func parseTimetableDateRange(value string, location *time.Location) (time.Time, 
 	if date, ok := parseTimetableDate(value, location); ok {
 		return date, date, nil
 	}
-	var first, last time.Time
-	matches := 0
 	for i := 0; i < len(value); i++ {
 		if value[i] != '-' {
 			continue
 		}
-		start, okStart := parseTimetableDate(strings.TrimSpace(value[:i]), location)
-		end, okEnd := parseTimetableDate(strings.TrimSpace(value[i+1:]), location)
-		if okStart && okEnd {
-			first, last = start, end
-			matches++
+		first, okFirst := parseTimetableDate(strings.TrimSpace(value[:i]), location)
+		last, okLast := parseTimetableDate(strings.TrimSpace(value[i+1:]), location)
+		if okFirst && okLast && !last.Before(first) && !last.After(first.AddDate(0, 0, 4)) {
+			return first, last, nil
 		}
 	}
-	if matches != 1 || last.Before(first) || last.After(first.AddDate(0, 0, 4)) {
-		return time.Time{}, time.Time{}, errTimetableDate
-	}
-	return first, last, nil
+	return time.Time{}, time.Time{}, errTimetableDate
 }
 
 var errTimetableDate = errors.New("nieprawidłowa data lub zakres (maksymalnie 5 dni)")
@@ -49,9 +43,6 @@ func parseTimetableDate(value string, location *time.Location) (time.Time, bool)
 		return time.Time{}, false
 	}
 	separator := value[i : i+1]
-	if strings.Count(value, separator) != 2 {
-		return time.Time{}, false
-	}
 	parts := strings.Split(value, separator)
 	if len(parts) != 3 || len(parts[0]) < 1 || len(parts[0]) > 2 || len(parts[1]) < 1 || len(parts[1]) > 2 || (len(parts[2]) != 2 && len(parts[2]) != 4) {
 		return time.Time{}, false
@@ -72,7 +63,7 @@ func parseTimetableDate(value string, location *time.Location) (time.Time, bool)
 }
 
 func makeTimetableDate(year, month, day int, location *time.Location) (time.Time, bool) {
-	if year < 1 || month < 1 || month > 12 || day < 1 || day > 31 {
+	if year < 1 {
 		return time.Time{}, false
 	}
 	date := time.Date(year, time.Month(month), day, 0, 0, 0, 0, location)

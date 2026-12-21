@@ -24,13 +24,12 @@ func TestAPIList(t *testing.T) {
 		{"wrong entry type", `{"Grades":[42]}`, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.RequestURI() != gatewayPrefix+"Grades" {
 					t.Errorf("unexpected request: %s", r.URL.RequestURI())
 				}
 				_, _ = io.WriteString(w, tc.body)
 			}))
-			defer closeServer()
 			got, err := apiList[grade](c, context.Background(), "Grades", "Grades")
 			if (err != nil) != (tc.want == nil) || (got == nil) != (tc.want == nil) || !slices.Equal(got, tc.want) {
 				t.Errorf("list = %#v, err = %v; want %#v", got, err, tc.want)
@@ -40,7 +39,7 @@ func TestAPIList(t *testing.T) {
 }
 
 func TestSubjectNames(t *testing.T) {
-	c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.RequestURI() != subjectsPath {
 			t.Errorf("unexpected request: %s", r.URL.RequestURI())
 		}
@@ -50,7 +49,6 @@ func TestSubjectNames(t *testing.T) {
 			{"Id":" ","Name":"Geografia"}, {"Name":"Chemia"}, {"Id":3,"Name":" "}
 		]}`)
 	}))
-	defer closeServer()
 	got, err := c.subjectNames(context.Background())
 	if want := (map[FlexID]string{"1": "Matematyka", "2": ""}); err != nil || !maps.Equal(got, want) {
 		t.Errorf("subject names = %v, err = %v; want %v", got, err, want)

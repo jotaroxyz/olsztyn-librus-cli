@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"slices"
 	"strings"
 	"unicode"
@@ -102,7 +103,7 @@ func GradesView(ctx context.Context, in io.Reader, out io.Writer, rows []librus.
 			if quit {
 				return true, false
 			}
-			if activeCancel != nil && (!view.detail || len(view.order) == 0 || activeGrade != view.order[view.selected]) {
+			if activeCancel != nil && (!view.detail || activeGrade != view.order[view.selected]) {
 				activeCancel()
 			}
 			return false, changed
@@ -149,9 +150,9 @@ func (v *gradesView) layout(width int) gradeLayout {
 		return gradeLayout{}
 	}
 	layout := gradeLayout{subjectEdge: min(25, width/3), averageEdge: width - 15}
-	layout.columns = max(1, (layout.averageEdge-layout.subjectEdge-2)/7)
+	layout.columns = (layout.averageEdge - layout.subjectEdge - 2) / 7
 	for _, subject := range v.subjects {
-		layout.total += 4 * max(1, (len(subject.grades)+layout.columns-1)/layout.columns)
+		layout.total += 4 * ((len(subject.grades) + layout.columns - 1) / layout.columns)
 	}
 	if valid {
 		v.selected = min(v.selected, max(0, len(v.rows)-1))
@@ -165,7 +166,7 @@ func (v *gradesView) boxPosition(layout gradeLayout, index int) (int, int) {
 			return layout.subjectEdge + 2 + index%layout.columns*7, top + 1 + index/layout.columns*4
 		}
 		index -= len(subject.grades)
-		top += 4 * max(1, (len(subject.grades)+layout.columns-1)/layout.columns)
+		top += 4 * ((len(subject.grades) + layout.columns - 1) / layout.columns)
 	}
 	return 0, 0
 }
@@ -186,19 +187,22 @@ func (v *gradesView) move(layout gradeLayout, key uint16, visible int) {
 		return
 	}
 	currentX, currentY := v.boxPosition(layout, v.selected)
-	cx, cy := currentX+3, currentY+1
-	best := map[bool]int{true: len(v.rows) - 1, false: 0}[key == windows.VK_LEFT || key == windows.VK_UP]
-	bestAlong, bestAcross := int(^uint(0)>>1), int(^uint(0)>>1)
+	back := key == windows.VK_LEFT || key == windows.VK_UP
+	best := 0
+	if back {
+		best = len(v.rows) - 1
+	}
+	bestAlong, bestAcross := math.MaxInt, math.MaxInt
 	for index := range v.rows {
 		if index == v.selected {
 			continue
 		}
 		boxX, boxY := v.boxPosition(layout, index)
-		along, across := boxX+3-cx, boxY+1-cy
+		along, across := boxX-currentX, boxY-currentY
 		if key == windows.VK_UP || key == windows.VK_DOWN {
 			along, across = across, along
 		}
-		if key == windows.VK_LEFT || key == windows.VK_UP {
+		if back {
 			along = -along
 		}
 		across = max(across, -across)
@@ -277,7 +281,11 @@ func (v *gradesView) handle(event consoleInput, width, height int) (bool, bool) 
 		if key != windows.VK_UP && key != windows.VK_DOWN {
 			return false, false
 		}
-		v.detailOffset = max(0, v.detailOffset+map[bool]int{true: -1, false: 1}[key == windows.VK_UP])
+		if key == windows.VK_UP {
+			v.detailOffset = max(0, v.detailOffset-1)
+		} else {
+			v.detailOffset++
+		}
 		return false, true
 	}
 	if key == windows.VK_RETURN {
@@ -321,13 +329,13 @@ func (v *gradesView) draw(width, height int) consoleFrame {
 	frame.text(left, top+2, rule("├", "┼", "┤"), 0x0f, right-left+1)
 	subjectTop := 0
 	for _, subject := range v.subjects {
-		subjectEnd := subjectTop + 4*max(1, (len(subject.grades)+layout.columns-1)/layout.columns)
+		subjectEnd := subjectTop + 4*((len(subject.grades)+layout.columns-1)/layout.columns)
 		if line := contentTop + subjectTop - v.offset; line >= contentTop && line < bottom {
 			frame.text(left, line, rule("├", "┼", "┤"), 0x0f, right-left+1)
 		}
 		start, end := max(subjectTop+1, v.offset), min(subjectEnd, v.offset+height-9)
 		if start < end {
-			if len(utf16.Encode([]rune(subject.name))) > subjectWidth {
+			if utf16Len(subject.name) > subjectWidth {
 				var initials []rune
 				for _, word := range strings.Fields(subject.name) {
 					initials = append(initials, unicode.ToUpper([]rune(word)[0]))
@@ -335,17 +343,20 @@ func (v *gradesView) draw(width, height int) consoleFrame {
 				subject.name = string(initials)
 			}
 			labelY := contentTop + (start+end-1)/2 - v.offset
-			frame.text(left+1+max(0, (subjectWidth-len(utf16.Encode([]rune(subject.name))))/2), labelY, subject.name, 0x07, subjectWidth)
-			frame.text(layout.averageEdge+1+max(0, (averageWidth-len(utf16.Encode([]rune(subject.average))))/2), labelY, subject.average, 0x07, averageWidth)
+			frame.text(left+1+max(0, (subjectWidth-utf16Len(subject.name))/2), labelY, subject.name, 0x07, subjectWidth)
+			frame.text(layout.averageEdge+1+max(0, (averageWidth-utf16Len(subject.average))/2), labelY, subject.average, 0x07, averageWidth)
 		}
 		for j, grade := range subject.grades {
 			boxX, boxY := layout.subjectEdge+2+j%layout.columns*7, subjectTop+1+j/layout.columns*4
 			y := contentTop + boxY - v.offset
-			if y+2 < contentTop || y >= bottom || boxX < layout.subjectEdge || boxX+6 > layout.averageEdge {
+			if y+2 < contentTop || y >= bottom {
 				continue
 			}
 			value := orDash(v.rows[grade].Value)
-			color := map[bool]uint16{true: 0x07, false: gradeCellColor(value)}[noColor]
+			color := gradeCellColor(value)
+			if noColor {
+				color = 0x07
+			}
 			for row, edge := range [3]string{"┌────┐", "", "└────┘"} {
 				if line := y + row; line >= contentTop && line < bottom {
 					frame.text(boxX, line, "      ", color, 6)
@@ -361,7 +372,7 @@ func (v *gradesView) draw(width, height int) consoleFrame {
 				}
 			}
 			if line := y + 1; line >= contentTop && line < bottom {
-				frame.text(boxX+1+max(0, (4-len(utf16.Encode([]rune(value))))/2), line, value, color, 4)
+				frame.text(boxX+1+max(0, (4-utf16Len(value))/2), line, value, color, 4)
 			}
 		}
 		subjectTop = subjectEnd
@@ -371,7 +382,7 @@ func (v *gradesView) draw(width, height int) consoleFrame {
 		frame.text(left+2, contentTop+1, "Brak ocen.", 0x07, layout.subjectEdge-left-3)
 	}
 	frame.text(1, height-2, "↑ ↓ ← →: wybierz   Enter: szczegóły   Q: wyjdź", heading, width-2)
-	if v.detail && len(v.order) > 0 {
+	if v.detail {
 		row := v.rows[v.order[v.selected]]
 		v.detailOffset, _ = frame.popup("Szczegóły oceny · "+gradeSubject(row.Name, row.SubjectID), v.details(min(width-4, 76)-4), v.detailOffset, heading)
 	}

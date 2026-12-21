@@ -37,8 +37,7 @@ func (s timetableSpan) write(screen windows.Handle, window windows.SmallRect) er
 	if err := windows.SetConsoleCursorPosition(screen, windows.Coord{X: window.Left + int16(s.x), Y: window.Top + int16(s.y)}); err != nil {
 		return err
 	}
-	chars := s.encode()
-	for len(chars) > 0 {
+	for chars := s.encode(); len(chars) > 0; {
 		end := min(len(chars), 16384)
 		if chars[end-1] >= 0xd800 && chars[end-1] <= 0xdbff {
 			end--
@@ -95,13 +94,11 @@ func (v *timetableView) details(width int) []string {
 		}
 		texts = append(append(texts, "", "Opis:"), contentLines...)
 	} else {
-		lessons := []librus.PlanLesson{item.display.lesson}
-		if item.display.original != nil {
-			lessons = []librus.PlanLesson{*item.display.original, item.display.lesson}
-		}
-		for i, lesson := range lessons {
+		owners := timetableEventOwners(item.display)
+		for i, owner := range owners {
+			lesson := owner.lesson
 			texts = append(texts, "")
-			if len(lessons) == 2 {
+			if len(owners) == 2 {
 				texts = append(texts, []string{"Lekcja pierwotna:", "Zastępstwo:"}[i])
 			}
 			texts = append(texts, "Przedmiot: "+timetableSubjectText(lesson.Subject), "Nr lekcji: "+orDash(string(lesson.LessonNo)), "Godziny: "+orDash(lesson.HourFrom)+" – "+orDash(lesson.HourTo),
@@ -137,7 +134,7 @@ func timetableLinesForSubject(display timetableDisplayLesson, width int, labels 
 		struck = label(display.original.Subject)
 		title = struck + " " + title
 	}
-	lines := timetableWrap(title, width, len(utf16.Encode([]rune(struck))))
+	lines := timetableWrap(title, width, utf16Len(struck))
 	from, to := schoolText(lesson.HourFrom), schoolText(lesson.HourTo)
 	duration := ""
 	switch {
@@ -195,11 +192,12 @@ func timetableWrap(text string, width, strike int) []timetableLine {
 		if end == 0 {
 			end = min(width+1, len(chars))
 		}
-		for i := min(end, len(chars)-1); i > 0; i-- {
-			if chars[i] == ' ' {
-				end = i
-				break
-			}
+		i := min(end, len(chars)-1)
+		for i > 0 && chars[i] != ' ' {
+			i--
+		}
+		if i > 0 {
+			end = i
 		}
 		lines = append(lines, timetableLine{text: string(utf16.Decode(chars[:end])), strike: min(strike, end)})
 		strike = max(0, strike-end)
@@ -236,6 +234,7 @@ func (v *timetableView) handle(event consoleInput, width, height int) (bool, boo
 	if v.detail {
 		previous := v.detailOffset
 		visible := height - 8
+		lines := len(v.details(min(width-4, 76) - 4))
 		switch key {
 		case windows.VK_UP:
 			v.detailOffset--
@@ -248,11 +247,11 @@ func (v *timetableView) handle(event consoleInput, width, height int) (bool, boo
 		case windows.VK_HOME:
 			v.detailOffset = 0
 		case windows.VK_END:
-			v.detailOffset = len(v.details(min(width-4, 76) - 4))
+			v.detailOffset = lines
 		default:
 			return false, false
 		}
-		v.detailOffset = max(0, min(v.detailOffset, len(v.details(min(width-4, 76)-4))-visible))
+		v.detailOffset = max(0, min(v.detailOffset, lines-visible))
 		return false, previous != v.detailOffset
 	}
 	if key == 'E' || key == 'W' {
@@ -328,10 +327,8 @@ func (v *timetableView) draw(width, height int) consoleFrame {
 	for i, day := range days {
 		left, right := 1+i*(width-3)/len(days), 1+(i+1)*(width-3)/len(days)
 		inner := right - left - 1
-		for y := 2; y <= bottom; y++ {
-			frame.text(left, y, "│", 0x0f, 1)
-			frame.text(right, y, "│", 0x0f, 1)
-		}
+		frame.fill(left, 2, 1, bottom-1, consoleChar{char: '│', attributes: 0x0f})
+		frame.fill(right, 2, 1, bottom-1, consoleChar{char: '│', attributes: 0x0f})
 		lefts, rights := timetableGridLeft[min(i, 1)], timetableGridRight[min(len(days)-1-i, 1)]
 		for r, y := range [3]int{2, 5, bottom} {
 			frame.text(left, y, lefts[r]+strings.Repeat("─", inner)+rights[r], 0x0f, right-left+1)
@@ -341,8 +338,7 @@ func (v *timetableView) draw(width, height int) consoleFrame {
 		if !occupied[i] {
 			for row, line := range timetableWrap("Brak lekcji.", right-left-5, 0) {
 				if y := contentTop + row + 1 - v.offset; y >= contentTop && y < bottom {
-					text := " " + line.text + strings.Repeat(" ", right-left-4-len(utf16.Encode([]rune(line.text))))
-					frame.text(left+2, y, text, 0x07, right-left-3)
+					frame.text(left+2, y, " "+line.text, 0x07, right-left-3)
 				}
 			}
 		}
@@ -361,12 +357,11 @@ func (v *timetableView) draw(width, height int) consoleFrame {
 			lines = timetableWrap(timetableEventCategory(*item.event), item.width-2, 0)
 		}
 		for y := start; y < end; y++ {
-			row := y - contentTop - item.y + v.offset
 			line := timetableLine{}
-			if row > 0 && row <= len(lines) {
+			if row := y - contentTop - item.y + v.offset; row > 0 && row <= len(lines) {
 				line = lines[row-1]
 			}
-			text := " " + line.text + strings.Repeat(" ", item.width-1-len(utf16.Encode([]rune(line.text))))
+			text := " " + line.text + strings.Repeat(" ", item.width-1-utf16Len(line.text))
 			frame.text(item.x, y, text, 0x07, item.width)
 			if item.subject != "" && (!noColor || line.strike > 0) {
 				color := v.colors[item.subject]
@@ -394,11 +389,10 @@ func (v *timetableView) draw(width, height int) consoleFrame {
 		frame.text(1, contentTop, "Brak lekcji.", 0x07, width-2)
 	}
 	status := timetableEventWarning(v.days)
-	if v.loadError != "" {
-		status = v.loadError
-	}
 	if v.loading {
 		status = "Wczytywanie planu…"
+	} else if v.loadError != "" {
+		status = v.loadError
 	}
 	frame.text(1, height-3, status, heading, width-2)
 	controls := "↑ ↓ ← →: wybierz   Enter: szczegóły   PgUp/PgDn Home/End: przewiń"

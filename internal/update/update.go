@@ -75,7 +75,7 @@ func Notify(ctx context.Context, current string, w io.Writer, cachePath string) 
 		c.CheckedAt = seams.now()
 		writeCache(cachePath, c)
 	}
-	if c.Latest == "" || !IsNewer(current, c.Latest) {
+	if !IsNewer(current, c.Latest) {
 		return
 	}
 	fmt.Fprintf(w, "Dostępna jest nowsza wersja librus-cli: %s (masz %s). Pobierz: %s\n",
@@ -112,10 +112,8 @@ func fetchReleaseTag(ctx context.Context, strict bool) (string, error) {
 	if err := dec.Decode(&release); err != nil {
 		return "", err
 	}
-	if strict {
-		if err := dec.Decode(&struct{}{}); err != io.EOF {
-			return "", errInvalidRelease
-		}
+	if strict && dec.Decode(&struct{}{}) != io.EOF {
+		return "", errInvalidRelease
 	}
 	return release.TagName, nil
 }
@@ -150,29 +148,17 @@ func parseVersion(v string) ([3]int, bool) {
 }
 
 func readCache(path string) (cache, bool) {
-	if path == "" {
-		return cache{}, false
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return cache{}, false
-	}
 	var c cache
-	if err := json.Unmarshal(data, &c); err != nil {
+	data, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(data, &c) != nil {
 		return cache{}, false
 	}
 	return c, true
 }
 
 func writeCache(path string, c cache) {
-	if path == "" {
-		return
-	}
 	data, err := json.Marshal(c)
-	if err != nil {
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(path), appdata.DirMode); err != nil {
+	if err != nil || os.MkdirAll(filepath.Dir(path), appdata.DirMode) != nil {
 		return
 	}
 	_ = os.WriteFile(path, data, appdata.FileMode)

@@ -25,9 +25,9 @@ var (
 )
 
 func Interactive(in io.Reader, out io.Writer) bool {
-	input, inputOK := in.(*os.File)
-	output, outputOK := out.(*os.File)
-	if !inputOK || !outputOK || input == nil || output == nil || os.Getenv("TERM") == "dumb" {
+	input, _ := in.(*os.File)
+	output, _ := out.(*os.File)
+	if input == nil || output == nil || os.Getenv("TERM") == "dumb" {
 		return false
 	}
 	var mode uint32
@@ -37,18 +37,27 @@ func Interactive(in io.Reader, out io.Writer) bool {
 		windows.GetConsoleScreenBufferInfo(windows.Handle(output.Fd()), &info) == nil
 }
 
-func headingAttr() (heading uint16, noColor bool) {
-	_, noColor = os.LookupEnv("NO_COLOR")
-	if noColor {
+func headingAttr() (uint16, bool) {
+	if _, noColor := os.LookupEnv("NO_COLOR"); noColor {
 		return 0x0f, true
 	}
 	return 0x0b, false
 }
 
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		n++
+		if r > 0xffff {
+			n++
+		}
+	}
+	return n
+}
+
 //go:uintptrescapes
 func consoleCall(proc *windows.LazyProc, args ...uintptr) error {
-	ok, _, err := proc.Call(args...)
-	if ok == 0 {
+	if ok, _, err := proc.Call(args...); ok == 0 {
 		return fmt.Errorf("%s: %w", proc.Name, err)
 	}
 	return nil
@@ -102,14 +111,13 @@ func (frame consoleFrame) popup(header string, lines []string, offset int, headi
 	offset = max(0, min(offset, len(lines)-bodyRows))
 	white := uint16(0x0f)
 	frame.fill(x+1, y+1, popupWidth-2, popupHeight-2, consoleChar{char: ' ', attributes: 0x07})
-	for row := 0; row < popupHeight; row++ {
-		frame.text(x, y+row, "│", white, 1)
-		frame.text(x+popupWidth-1, y+row, "│", white, 1)
-	}
-	frame.text(x, y, "┌"+strings.Repeat("─", popupWidth-2)+"┐", white, popupWidth)
-	frame.text(x, y+popupHeight-1, "└"+strings.Repeat("─", popupWidth-2)+"┘", white, popupWidth)
+	frame.fill(x, y, 1, popupHeight, consoleChar{char: '│', attributes: white})
+	frame.fill(x+popupWidth-1, y, 1, popupHeight, consoleChar{char: '│', attributes: white})
+	horizontal := strings.Repeat("─", popupWidth-2)
+	frame.text(x, y, "┌"+horizontal+"┐", white, popupWidth)
+	frame.text(x, y+popupHeight-1, "└"+horizontal+"┘", white, popupWidth)
 	frame.text(x+2, y+1, header, heading, innerWidth)
-	frame.text(x, y+2, "├"+strings.Repeat("─", popupWidth-2)+"┤", white, popupWidth)
+	frame.text(x, y+2, "├"+horizontal+"┤", white, popupWidth)
 	for i, line := range lines[offset:min(len(lines), offset+bodyRows)] {
 		frame.text(x+2, y+3+i, line, 0x07, innerWidth)
 	}

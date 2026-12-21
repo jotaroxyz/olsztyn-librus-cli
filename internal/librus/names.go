@@ -137,11 +137,10 @@ func addUnique[V ~string](values map[FlexID]V, id FlexID, value V) {
 	if value == "" {
 		return
 	}
-	if old, ok := values[id]; !ok {
-		values[id] = value
-	} else if old != value {
-		values[id] = ""
+	if old, ok := values[id]; ok && old != value {
+		value = ""
 	}
+	values[id] = value
 }
 
 func fallbackWeeks(records []Attendance, candidates map[FlexID]bool) ([]string, map[string]map[FlexID]bool) {

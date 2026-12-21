@@ -18,7 +18,14 @@ func TestCollectCatalog(t *testing.T) {
 	const week = timetablesPath + "2026-11-02"
 	linked := reply{path: lessonsPath, body: `{"Lessons":[{"Id":"10","Subject":{"Id":7,"Url":"/unexpected"}}]}`}
 	fallback := reply{path: week, body: `{"Timetable":{"Monday":[{"Lesson":{"Id":10},"Subject":{"Name":"Plan"}}]}}`}
+	fallbackWeek := reply{path: week, body: `{"Timetable":{"Monday":[
+		{"Lesson":{"Id":10},"Subject":{"Name":"Plan"}},
+		{"Lesson":{"Id":20},"Subject":{"Name":"Historia"}}]}}`}
 	records := []Attendance{record("1", "2026-11-02", "1", "100", "10")}
+	twoRecords := []Attendance{
+		record("1", "2026-11-02", "1", "100", "10"),
+		record("2", "2026-11-02", "2", "100", "20"),
+	}
 	for _, tc := range []struct {
 		name     string
 		requests []reply
@@ -77,15 +84,10 @@ func TestCollectCatalog(t *testing.T) {
 			requests: []reply{
 				{path: lessonsPath, body: `{"Lessons":[{"Id":10,"Subject":{"Id":7}},{"Id":20,"Subject":null}]}`},
 				{path: subjectsPath, body: `{"Subjects":[{"Id":7,"Name":"Biologia"}]}`},
-				{path: week, body: `{"Timetable":{"Monday":[
-					{"Lesson":{"Id":10},"Subject":{"Name":"Plan"}},
-					{"Lesson":{"Id":20},"Subject":{"Name":"Historia"}}]}}`},
+				fallbackWeek,
 			},
-			records: []Attendance{
-				record("1", "2026-11-02", "1", "100", "10"),
-				record("2", "2026-11-02", "2", "100", "20"),
-			},
-			rows: []string{"Biologia", "Historia"},
+			records: twoRecords,
+			rows:    []string{"Biologia", "Historia"},
 		},
 		{
 			name: "catalog link conflict ignores fetched timetable name",
@@ -93,14 +95,9 @@ func TestCollectCatalog(t *testing.T) {
 				{path: lessonsPath, body: `{"Lessons":[
 					{"Id":10,"Subject":{"Id":7}},{"Id":"10","Subject":{"Id":8}},
 					{"Id":20,"Subject":null}]}`},
-				{path: week, body: `{"Timetable":{"Monday":[
-					{"Lesson":{"Id":10},"Subject":{"Name":"Plan"}},
-					{"Lesson":{"Id":20},"Subject":{"Name":"Historia"}}]}}`},
+				fallbackWeek,
 			},
-			records: []Attendance{
-				record("1", "2026-11-02", "1", "100", "10"),
-				record("2", "2026-11-02", "2", "100", "20"),
-			},
+			records:  twoRecords,
 			rows:     []string{"Historia", "Nieznany przedmiot (10)"},
 			warnings: []Warning{{Kind: WarnUnresolvedNames}},
 		},
@@ -109,14 +106,9 @@ func TestCollectCatalog(t *testing.T) {
 			requests: []reply{
 				{path: lessonsPath, body: `{"Lessons":[{"Id":10,"Subject":{"Id":7}},{"Id":20,"Subject":null}]}`},
 				{path: subjectsPath, body: `{"Subjects":[{"Id":7,"Name":"A"},{"Id":"7","Name":"B"}]}`},
-				{path: week, body: `{"Timetable":{"Monday":[
-					{"Lesson":{"Id":10},"Subject":{"Name":"Plan"}},
-					{"Lesson":{"Id":20},"Subject":{"Name":"Historia"}}]}}`},
+				fallbackWeek,
 			},
-			records: []Attendance{
-				record("1", "2026-11-02", "1", "100", "10"),
-				record("2", "2026-11-02", "2", "100", "20"),
-			},
+			records:  twoRecords,
 			rows:     []string{"Historia", "Nieznany przedmiot (10)"},
 			warnings: []Warning{{Kind: WarnUnresolvedNames}},
 		},
@@ -131,7 +123,7 @@ func TestCollectCatalog(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
-			c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				i := int(calls.Add(1)) - 1
 				if i >= len(tc.requests) || r.Method != http.MethodGet || r.URL.RequestURI() != tc.requests[i].path {
 					t.Errorf("unexpected request %d: %s %s", i+1, r.Method, r.URL.RequestURI())
@@ -144,7 +136,6 @@ func TestCollectCatalog(t *testing.T) {
 				}
 				_, _ = io.WriteString(w, reply.body)
 			}))
-			defer closeServer()
 			input := tc.records
 			if input == nil {
 				input = records

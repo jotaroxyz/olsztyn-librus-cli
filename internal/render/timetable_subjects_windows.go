@@ -3,6 +3,7 @@
 package render
 
 import (
+	"cmp"
 	"fmt"
 	"hash/fnv"
 	"maps"
@@ -42,8 +43,8 @@ func uniqueOriginalFor(slot []librus.PlanLesson, i int) int {
 }
 
 func timetableDisplayLessons(slot []librus.PlanLesson) []timetableDisplayLesson {
-	originals := make(map[int]int)
-	suppressed := make(map[int]bool)
+	originals := slices.Repeat([]int{-1}, len(slot))
+	suppressed := make([]bool, len(slot))
 	for i, lesson := range slot {
 		if isSubstitutionCandidate(lesson) {
 			if original := uniqueOriginalFor(slot, i); original != -1 {
@@ -57,7 +58,7 @@ func timetableDisplayLessons(slot []librus.PlanLesson) []timetableDisplayLesson 
 			continue
 		}
 		display := timetableDisplayLesson{lesson: lesson}
-		if original, ok := originals[i]; ok {
+		if original := originals[i]; original != -1 {
 			display.original = &slot[original]
 		}
 		lessons = append(lessons, display)
@@ -80,47 +81,39 @@ func timetableSubjects(days []librus.PlanDay) []string {
 }
 
 func timetableSubjectText(subject string) string {
-	if subject = schoolText(subject); subject != "" {
-		return subject
-	}
-	return "Nieznany przedmiot"
+	return cmp.Or(schoolText(subject), "Nieznany przedmiot")
 }
 
 func expandCollidingLabels(labels map[string]string, lengths map[string][]int, wordsBySubject map[string][][]rune, first bool) bool {
-	groups := make(map[string][]string)
-	for subject, label := range labels {
-		groups[label] = append(groups[label], subject)
+	counts := make(map[string]int)
+	for _, label := range labels {
+		counts[label]++
 	}
 	progressed := false
-	for _, group := range groups {
-		for _, subject := range group {
-			if _, long := lengths[subject]; len(group) > 1 && long && timetableExpand(wordsBySubject[subject], lengths[subject], first) {
-				progressed = true
-			}
+	for subject, label := range labels {
+		if _, long := lengths[subject]; counts[label] > 1 && long && timetableExpand(wordsBySubject[subject], lengths[subject], first) {
+			progressed = true
 		}
 	}
 	return progressed
 }
 
-func assignCollisionSuffixes(labels map[string]string, unique map[string]struct{}) {
-	used := make(map[string]string, len(labels))
-	all := slices.SortedFunc(maps.Keys(unique), func(a, b string) int {
-		if c := librus.ComparePL(a, b); c != 0 {
-			return c
-		}
-		return strings.Compare(a, b)
+func assignCollisionSuffixes(labels map[string]string) {
+	used := make(map[string]bool, len(labels))
+	all := slices.SortedFunc(maps.Keys(labels), func(a, b string) int {
+		return cmp.Or(librus.ComparePL(a, b), strings.Compare(a, b))
 	})
 	for _, subject := range all {
 		label := labels[subject]
-		if _, exists := used[label]; !exists {
-			used[label] = subject
+		if !used[label] {
+			used[label] = true
 			continue
 		}
 		for suffix := 2; ; suffix++ {
 			candidate := fmt.Sprintf("%s%d", label, suffix)
-			if _, exists := used[candidate]; !exists {
+			if !used[candidate] {
 				labels[subject] = candidate
-				used[candidate] = subject
+				used[candidate] = true
 				break
 			}
 		}
@@ -128,15 +121,15 @@ func assignCollisionSuffixes(labels map[string]string, unique map[string]struct{
 }
 
 func timetableSubjectLabels(subjects []string) map[string]string {
-	unique := make(map[string]struct{}, len(subjects))
-	for _, subject := range subjects {
-		unique[timetableSubjectText(subject)] = struct{}{}
-	}
-	labels := make(map[string]string, len(unique))
+	labels := make(map[string]string, len(subjects))
 	wordsBySubject := make(map[string][][]rune)
 	lengths := make(map[string][]int)
 	var long []string
-	for subject := range unique {
+	for _, subject := range subjects {
+		subject = timetableSubjectText(subject)
+		if _, seen := labels[subject]; seen {
+			continue
+		}
 		labels[subject] = subject
 		if utf8.RuneCountInString(subject) <= timetableShortSubjectLimit {
 			continue
@@ -147,7 +140,6 @@ func timetableSubjectLabels(subjects []string) map[string]string {
 		}
 		long = append(long, subject)
 	}
-	slices.Sort(long)
 	for {
 		for _, subject := range long {
 			labels[subject] = timetableAbbreviation(wordsBySubject[subject], lengths[subject])
@@ -157,14 +149,14 @@ func timetableSubjectLabels(subjects []string) map[string]string {
 			break
 		}
 	}
-	assignCollisionSuffixes(labels, unique)
+	assignCollisionSuffixes(labels)
 	return labels
 }
 
 func timetableAbbreviation(words [][]rune, lengths []int) string {
 	var label []rune
 	for i, word := range words {
-		for _, r := range word[:min(lengths[i], len(word))] {
+		for _, r := range word[:lengths[i]] {
 			label = append(label, unicode.ToUpper(r))
 		}
 	}

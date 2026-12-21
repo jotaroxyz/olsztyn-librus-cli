@@ -95,10 +95,6 @@ type Attendance struct {
 	Lesson   ID     `json:"Lesson"`
 }
 
-type AttendancesResponse struct {
-	Attendances []Attendance `json:"Attendances"`
-}
-
 type Lesson struct {
 	Id      FlexID `json:"Id"`
 	Subject ID     `json:"Subject"`
@@ -139,20 +135,19 @@ func decodeTimetableSlots[T any](raw json.RawMessage, lessonNo func(T) FlexID) (
 		return nil, err
 	}
 	slots := make([][]*T, 0, len(flat))
-	var lastNo FlexID
+	var lastNo, no FlexID
 	for _, entry := range flat {
 		if entry == nil {
 			continue
 		}
-		no := FlexID("")
+		no = ""
 		if lessonNo != nil {
 			no = lessonNo(*entry)
 		}
-		if no != "" && no == lastNo && len(slots) > 0 {
-			last := len(slots) - 1
-			slots[last] = append(slots[last], entry)
-		} else {
+		if no == "" || no != lastNo {
 			slots = append(slots, []*T{entry})
+		} else {
+			slots[len(slots)-1] = append(slots[len(slots)-1], entry)
 		}
 		lastNo = no
 	}
@@ -206,7 +201,9 @@ func NewCommandClient(state *session.State) *Client {
 
 func (c *Client) Attendances(ctx context.Context) ([]Attendance, error) {
 	return getAPI(c, ctx, attendancesPath, func(body []byte) ([]Attendance, error) {
-		var res AttendancesResponse
+		var res struct {
+			Attendances []Attendance `json:"Attendances"`
+		}
 		if err := json.Unmarshal(body, &res); err != nil {
 			return nil, fmt.Errorf("nieprawidłowa odpowiedź Attendances: %w", err)
 		}
@@ -280,7 +277,7 @@ type fetchedResponse struct {
 
 func (c *Client) fetch(ctx context.Context, path string, direct bool) (fetchedResponse, *http.Response, *url.URL) {
 	resp, target, err := c.send(ctx, path, direct)
-	if err != nil || resp == nil {
+	if err != nil {
 		return fetchedResponse{err: err}, resp, target
 	}
 	defer resp.Body.Close()
@@ -329,7 +326,7 @@ func getAPI[T any](c *Client, ctx context.Context, path string, decode func([]by
 	}
 	auth, expired := fetched.err.(*AuthError)
 	if !expired || (auth.Code != tokenExpiredCode && auth.Code != "") ||
-		resp == nil || resp.Request == nil || target == nil || !sameOrigin(target, resp.Request.URL) ||
+		resp.Request == nil || !sameOrigin(target, resp.Request.URL) ||
 		!strings.HasPrefix(resp.Request.URL.EscapedPath(), gatewayPrefix) || !strings.HasPrefix(target.EscapedPath(), gatewayPrefix) {
 		return value, fetched.err
 	}
@@ -362,13 +359,10 @@ func getAPI[T any](c *Client, ctx context.Context, path string, decode func([]by
 	if !state.Usable() {
 		return value, ErrUnauthorized
 	}
-	replay, adopted, _, replayErr := replayWith(c, ctx, path, decode, func(trial *Client) {
+	replay, _, _, replayErr := replayWith(c, ctx, path, decode, func(trial *Client) {
 		trial.Cookies, trial.UserAgent, trial.renewed = state.Cookies, state.UserAgent, nil
 	})
-	if adopted {
-		return replay, nil
-	}
-	return value, replayErr
+	return replay, replayErr
 }
 
 func eligibleExpiry(body []byte, err error) bool {

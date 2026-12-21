@@ -16,7 +16,7 @@ import (
 
 func TestEnrichScheduleHistoricalWindow(t *testing.T) {
 	requests := make(chan string, 20)
-	c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests <- r.Method + " " + r.URL.RequestURI()
 		switch r.Method + " " + r.URL.RequestURI() {
 		case "GET " + timetablesPath + "2024-02-26":
@@ -50,7 +50,6 @@ func TestEnrichScheduleHistoricalWindow(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	defer closeServer()
 
 	loc := time.FixedZone("school", 14*60*60)
 	first := time.Date(2024, 3, 1, 0, 0, 0, 0, loc)
@@ -152,7 +151,7 @@ func TestEnrichScheduleMatching(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var requests atomic.Int32
-			c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests.Add(1)
 				if r.Method != http.MethodGet || r.URL.RequestURI() != gatewayPrefix+"HomeWorks" {
 					t.Errorf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
@@ -165,7 +164,6 @@ func TestEnrichScheduleMatching(t *testing.T) {
 					t.Error(err)
 				}
 			}))
-			defer closeServer()
 			raw := []PlanDay{{Date: time.Date(2024, 3, 4, 0, 0, 0, 0, time.UTC), Slots: tc.slots}}
 			got, err := c.EnrichSchedule(context.Background(), raw)
 			if err != nil || len(got) != 1 {
@@ -197,10 +195,9 @@ func TestEnrichScheduleMatching(t *testing.T) {
 }
 
 func TestEnrichScheduleEmpty(t *testing.T) {
-	c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("unexpected request: %s", r.URL.RequestURI())
 	}))
-	defer closeServer()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	for _, days := range [][]PlanDay{nil, {}} {
@@ -232,7 +229,7 @@ func TestEnrichScheduleCategories(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var events, categories atomic.Int32
-			c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.Method + " " + r.URL.RequestURI() {
 				case "GET " + gatewayPrefix + "HomeWorks":
 					events.Add(1)
@@ -245,7 +242,6 @@ func TestEnrichScheduleCategories(t *testing.T) {
 					http.NotFound(w, r)
 				}
 			}))
-			defer closeServer()
 			date := time.Date(2024, 3, 4, 0, 0, 0, 0, time.UTC)
 			stale := PlanEvent{ID: "stale"}
 			raw := []PlanDay{
@@ -321,7 +317,7 @@ func TestEnrichScheduleFailures(t *testing.T) {
 				cancel()
 			}
 			var events, categories atomic.Int32
-			c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var stage string
 				switch r.Method + " " + r.URL.RequestURI() {
 				case "GET " + gatewayPrefix + "HomeWorks":
@@ -351,7 +347,6 @@ func TestEnrichScheduleFailures(t *testing.T) {
 				}
 				_, _ = io.WriteString(w, tc.body)
 			}))
-			defer closeServer()
 			date := time.Date(2024, 3, 4, 0, 0, 0, 0, time.UTC)
 			raw := []PlanDay{
 				{Date: date, Slots: [][]PlanLesson{{{SubjectID: "7", Subject: "Matematyka", Room: "12", HourFrom: "08:00", Events: []PlanEvent{{ID: "stale"}}}}}, UnmatchedEvents: []PlanEvent{{ID: "old"}}},

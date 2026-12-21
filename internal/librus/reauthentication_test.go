@@ -2,7 +2,6 @@ package librus
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -199,20 +198,14 @@ func TestReauthenticationRejectsIneligibleInitialResponses(t *testing.T) {
 				calls++
 				return reauthenticatedState(), nil
 			}
-			path := tc.path
-			if path == "" {
-				path = attendancesPath
+			var err error
+			if tc.path == "" {
+				_, err = c.Attendances(context.Background())
+			} else {
+				_, err = getAPI(c, context.Background(), tc.path, func([]byte) ([]Attendance, error) {
+					return nil, errors.New("unexpected decode")
+				})
 			}
-			_, err := getAPI(c, context.Background(), path, func(body []byte) ([]Attendance, error) {
-				var res AttendancesResponse
-				if err := json.Unmarshal(body, &res); err != nil {
-					return nil, err
-				}
-				if res.Attendances == nil {
-					return nil, ErrNoAttendances
-				}
-				return res.Attendances, nil
-			})
 			if err == nil || calls != 0 || c.Reauthenticate == nil {
 				t.Fatalf("error=%v callback calls=%d", err, calls)
 			}

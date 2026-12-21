@@ -37,7 +37,7 @@ func TestHomework(t *testing.T) {
 		{name: "malformed list", body: `{"HomeWorkAssignments":{}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet || r.URL.RequestURI() != gatewayPrefix+"HomeWorkAssignments" {
 					t.Errorf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
 					http.NotFound(w, r)
@@ -45,7 +45,6 @@ func TestHomework(t *testing.T) {
 				}
 				_, _ = io.WriteString(w, tc.body)
 			}))
-			defer closeServer()
 
 			got, err := c.Homework(context.Background())
 			if (err != nil) != (tc.want == nil) || !slices.Equal(got, tc.want) {

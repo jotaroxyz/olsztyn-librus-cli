@@ -15,15 +15,13 @@ import (
 
 type fakePathStore struct {
 	value       string
-	readErr     error
 	writeErr    error
-	removeErr   error
 	writeCount  int
 	removeCount int
 }
 
 func (s *fakePathStore) read() (string, error) {
-	return s.value, s.readErr
+	return s.value, nil
 }
 
 func (s *fakePathStore) write(value string) error {
@@ -36,10 +34,8 @@ func (s *fakePathStore) write(value string) error {
 
 func (s *fakePathStore) remove() error {
 	s.removeCount++
-	if s.removeErr == nil {
-		s.value = ""
-	}
-	return s.removeErr
+	s.value = ""
+	return nil
 }
 
 type cancelReadStore struct {
@@ -52,10 +48,16 @@ func (s *cancelReadStore) read() (string, error) {
 	return s.fakePathStore.read()
 }
 
+func tempPaths(t *testing.T) (base, legacy, current string) {
+	t.Helper()
+	base = t.TempDir()
+	legacy = filepath.Join(base, "librus-cli")
+	current = filepath.Join(base, "jotaroxyz", "librus-cli")
+	return base, legacy, current
+}
+
 func TestPathEntriesNormalizeQuotesAndVariables(t *testing.T) {
-	base := t.TempDir()
-	legacy := filepath.Join(base, "librus-cli")
-	current := filepath.Join(base, "jotaroxyz", "librus-cli")
+	base, legacy, current := tempPaths(t)
 	t.Setenv("LIBRUS_TEST_ROOT", base)
 	value := `"` + legacy + `";%LIBRUS_TEST_ROOT%\jotaroxyz\librus-cli`
 	if !hasPathEntry(value, legacy) || !hasPathEntry(value, current) {
@@ -112,9 +114,7 @@ func TestMoveSessionRejectsDirectories(t *testing.T) {
 }
 
 func TestValidateConversionPaths(t *testing.T) {
-	base := t.TempDir()
-	legacy := filepath.Join(base, "librus-cli")
-	current := filepath.Join(base, "jotaroxyz", "librus-cli")
+	base, legacy, current := tempPaths(t)
 	if err := validateConversionPaths("librus-cli", current, ""); !errors.Is(err, errUnsafeInstallationPath) {
 		t.Fatalf("relative path error = %v", err)
 	}
@@ -153,9 +153,7 @@ func TestConvertChecksCancellationAtBoundaries(t *testing.T) {
 }
 
 func TestHasPathConflictIncludesEffectivePath(t *testing.T) {
-	base := t.TempDir()
-	legacy := filepath.Join(base, "librus-cli")
-	current := filepath.Join(base, "jotaroxyz", "librus-cli")
+	_, legacy, current := tempPaths(t)
 	cases := []struct {
 		name, stored, effective string
 		want                    bool
@@ -173,18 +171,8 @@ func TestHasPathConflictIncludesEffectivePath(t *testing.T) {
 	}
 }
 
-func hasPathConflict(store pathStore, legacyDir, currentDir string) (bool, error) {
-	value, err := store.read()
-	if err != nil {
-		return false, err
-	}
-	return hasPathConflictValues(value, "", legacyDir, currentDir), nil
-}
-
 func TestHasPathConflict(t *testing.T) {
-	base := t.TempDir()
-	legacy := filepath.Join(base, "librus-cli")
-	current := filepath.Join(base, "jotaroxyz", "librus-cli")
+	_, legacy, current := tempPaths(t)
 	cases := []struct {
 		name  string
 		value string
@@ -200,20 +188,16 @@ func TestHasPathConflict(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := hasPathConflict(&fakePathStore{value: tc.value}, legacy, current)
-			if err != nil {
-				t.Fatal(err)
-			}
+			got := hasPathConflictValues(tc.value, "", legacy, current)
 			if got != tc.want {
-				t.Fatalf("hasPathConflict = %v, want %v", got, tc.want)
+				t.Fatalf("hasPathConflictValues = %v, want %v", got, tc.want)
 			}
 		})
 	}
 }
 
 func TestRemovePathEntry(t *testing.T) {
-	base := t.TempDir()
-	legacy := filepath.Join(base, "librus-cli")
+	base, legacy, _ := tempPaths(t)
 	other := filepath.Join(base, "other")
 	cases := []struct {
 		name        string
@@ -238,9 +222,7 @@ func TestRemovePathEntry(t *testing.T) {
 }
 
 func TestConvertRemovesLegacyDirectoryAndPath(t *testing.T) {
-	base := t.TempDir()
-	legacy := filepath.Join(base, "librus-cli")
-	current := filepath.Join(base, "jotaroxyz", "librus-cli")
+	_, legacy, current := tempPaths(t)
 	if err := os.MkdirAll(legacy, 0o700); err != nil {
 		t.Fatal(err)
 	}

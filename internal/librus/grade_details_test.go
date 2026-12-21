@@ -12,7 +12,7 @@ import (
 
 func TestGradeBookFetchesGradesOnce(t *testing.T) {
 	var gradeRequests atomic.Int32
-	c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		resource, prefixed := strings.CutPrefix(r.URL.RequestURI(), gatewayPrefix)
 		if !prefixed || r.Method != http.MethodGet {
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
@@ -37,7 +37,6 @@ func TestGradeBookFetchesGradesOnce(t *testing.T) {
 		}
 		_, _ = io.WriteString(w, body)
 	}))
-	defer closeServer()
 
 	ctx := context.Background()
 	book, err := c.GradesBook(ctx)

@@ -5,7 +5,6 @@ package render
 import (
 	"context"
 	"fmt"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -395,12 +394,7 @@ func TestTimetableEventPopupSanitizesAndScrolls(t *testing.T) {
 func TestTimetableEventWarningAndReload(t *testing.T) {
 	for _, noColor := range []bool{false, true} {
 		t.Run(fmt.Sprint(noColor), func(t *testing.T) {
-			t.Setenv("NO_COLOR", "")
-			if !noColor {
-				if err := os.Unsetenv("NO_COLOR"); err != nil {
-					t.Fatal(err)
-				}
-			}
+			setNoColor(t, noColor)
 			days := timetableEventDays()
 			days[0].EventsUnavailable = true
 			days[1].EventCategoriesUnavailable = true

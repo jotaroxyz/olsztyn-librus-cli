@@ -15,7 +15,7 @@ import (
 
 func TestScheduleWeek(t *testing.T) {
 	var subjects atomic.Int32
-	c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.RequestURI() {
 		case "GET " + timetablesPath + "2026-12-28":
 			_, _ = io.WriteString(w, `{"Timetable":{
@@ -46,7 +46,6 @@ func TestScheduleWeek(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	defer closeServer()
 
 	days, err := c.Schedule(context.Background(), time.Date(2026, 12, 31, 14, 0, 0, 0, time.UTC), false)
 	if err != nil {
@@ -93,7 +92,7 @@ func TestScheduleOneDayRollover(t *testing.T) {
 		{sunday.AddDate(0, 0, 1), "2026-11-09", `{"Timetable":{"2026-11-09":[{"Subject":{"Id":2,"Name":"Poniedziałek"}}],"2026-11-10":[{"Subject":{"Id":3}}]}}`, "Poniedziałek", "2"},
 	} {
 		t.Run(tc.wantName, func(t *testing.T) {
-			c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.RequestURI() != timetablesPath+tc.week {
 					t.Errorf("unexpected request: %s", r.URL.RequestURI())
 					w.WriteHeader(http.StatusBadRequest)
@@ -101,7 +100,6 @@ func TestScheduleOneDayRollover(t *testing.T) {
 				}
 				_, _ = io.WriteString(w, tc.body)
 			}))
-			defer closeServer()
 
 			days, err := c.Schedule(context.Background(), tc.day, true)
 			if err != nil || len(days) != 1 {
@@ -131,13 +129,12 @@ func TestScheduleResponse(t *testing.T) {
 		{"non-array day", `{"Timetable":{"Monday":{}}}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet || r.URL.RequestURI() != timetablesPath+"2026-11-02" {
 					t.Errorf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
 				}
 				_, _ = io.WriteString(w, tc.body)
 			}))
-			defer closeServer()
 
 			day := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
 			days, err := c.Schedule(context.Background(), day, true)
@@ -160,13 +157,12 @@ func TestScheduleUnknownSubjectObjects(t *testing.T) {
 		`{"Timetable":{"Monday":[[null,{}],[null]]}}`,
 	} {
 		t.Run(body, func(t *testing.T) {
-			c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.RequestURI() != timetablesPath+"2026-11-02" {
 					t.Errorf("unexpected request: %s", r.URL.RequestURI())
 				}
 				_, _ = io.WriteString(w, body)
 			}))
-			defer closeServer()
 
 			day := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
 			days, err := c.Schedule(context.Background(), day, true)
@@ -178,10 +174,9 @@ func TestScheduleUnknownSubjectObjects(t *testing.T) {
 }
 
 func TestAttendanceTimetableIgnoresScheduleMetadata(t *testing.T) {
-	c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"Timetable":{"Monday":[[{"Lesson":{"Id":1},"Subject":{"Name":"Historia"},"IsCanceled":"true"}]]}}`)
 	}))
-	defer closeServer()
 
 	timetable, err := c.Timetables(context.Background(), "2026-11-02")
 	if err != nil || len(timetable) != 1 || timetable[0].Subject.Name != "Historia" {
@@ -224,7 +219,7 @@ func TestScheduleTeachers(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			var users atomic.Int32
-			c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.Method + " " + r.URL.RequestURI() {
 				case "GET " + timetablesPath + "2026-11-02":
 					_, _ = io.WriteString(w, `{"Timetable":{
@@ -246,7 +241,6 @@ func TestScheduleTeachers(t *testing.T) {
 					http.NotFound(w, r)
 				}
 			}))
-			defer closeServer()
 
 			for call := 1; call <= 2; call++ {
 				days, err := c.Schedule(ctx, time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC), false)
@@ -273,7 +267,7 @@ func TestScheduleTeachers(t *testing.T) {
 
 func TestScheduleTeacherScope(t *testing.T) {
 	var users atomic.Int32
-	c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.RequestURI() {
 		case "GET " + timetablesPath + "2026-11-02":
 			_, _ = io.WriteString(w, `{"Timetable":{
@@ -306,7 +300,6 @@ func TestScheduleTeacherScope(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	defer closeServer()
 
 	days, err := c.Schedule(context.Background(), time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC), true)
 	if err != nil || len(days) != 1 || len(days[0].Slots) != 15 {
@@ -345,7 +338,7 @@ func TestScheduleRequestErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.RequestURI() {
 				case timetablesPath + "2026-11-02":
 					if tc.planCode != 0 {
@@ -364,7 +357,6 @@ func TestScheduleRequestErrors(t *testing.T) {
 					http.NotFound(w, r)
 				}
 			}))
-			defer closeServer()
 
 			day := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
 			days, err := c.Schedule(ctx, day, true)
@@ -404,11 +396,10 @@ func TestScheduleRangeCalendar(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			requests := make(chan string, 10)
-			c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests <- r.Method + " " + r.URL.RequestURI()
 				_, _ = io.WriteString(w, `{"Timetable":{}}`)
 			}))
-			defer closeServer()
 			first := time.Date(tc.year, tc.month, tc.day, 17, 25, 30, 123, loc)
 			last := time.Date(tc.year, tc.month, tc.day+tc.count-1, 1, 2, 3, 456, loc)
 			days, err := c.ScheduleRange(context.Background(), first, last)
@@ -437,7 +428,7 @@ func TestScheduleRangeCalendar(t *testing.T) {
 }
 
 func TestScheduleRangeSelection(t *testing.T) {
-	c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.RequestURI() {
 		case "GET " + timetablesPath + "2026-11-02":
 			_, _ = io.WriteString(w, `{"Timetable":{
@@ -462,7 +453,6 @@ func TestScheduleRangeSelection(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 		}
 	}))
-	defer closeServer()
 	first := time.Date(2026, 11, 6, 0, 0, 0, 0, time.UTC)
 	days, err := c.ScheduleRange(context.Background(), first, first.AddDate(0, 0, 4))
 	if err != nil || len(days) != 5 {
@@ -490,7 +480,7 @@ func TestScheduleRangeEnrichmentCaches(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var subjects, teachers atomic.Int32
-			c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.Method + " " + r.URL.RequestURI() {
 				case "GET " + timetablesPath + "2026-11-02":
 					_, _ = io.WriteString(w, `{"Timetable":{"Sunday":[{"Subject":{"Id":7},"Teacher":{"Id":7,"Url":"/unexpected"}}]}}`)
@@ -509,7 +499,6 @@ func TestScheduleRangeEnrichmentCaches(t *testing.T) {
 					http.NotFound(w, r)
 				}
 			}))
-			defer closeServer()
 			first := time.Date(2026, 11, 8, 0, 0, 0, 0, time.UTC)
 			for call := 1; call <= 2; call++ {
 				days, err := c.ScheduleRange(context.Background(), first, first.AddDate(0, 0, 2))
@@ -532,11 +521,10 @@ func TestScheduleRangeEnrichmentCaches(t *testing.T) {
 
 func TestScheduleRangeInvalid(t *testing.T) {
 	var requests atomic.Int32
-	c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		t.Errorf("unexpected request: %s", r.URL.RequestURI())
 	}))
-	defer closeServer()
 	first := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
 	for _, offset := range []int{-1, 5, 365} {
 		days, err := c.ScheduleRange(context.Background(), first, first.AddDate(0, 0, offset))
@@ -573,7 +561,7 @@ func TestScheduleRangeFailures(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			var weeks atomic.Int32
-			c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var stage string
 				switch r.Method + " " + r.URL.RequestURI() {
 				case "GET " + timetablesPath + "2026-11-02":
@@ -612,7 +600,6 @@ func TestScheduleRangeFailures(t *testing.T) {
 				}
 				_, _ = io.WriteString(w, tc.body)
 			}))
-			defer closeServer()
 			if tc.stage == "before" {
 				cancel()
 			}

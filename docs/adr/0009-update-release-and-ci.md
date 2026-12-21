@@ -23,7 +23,7 @@ PowerShell exit-code constraints that are not obvious from local code.
 - `TestMain` (`internal/update/handoff_windows_test.go`) lets a copy of the
   test executable act as a harmless installer or parent fixture. the `"parent"`
   argument makes it sleep forever as the live parent; the fake installer
-  reports its pid and arguments through `started`/`started.tmp` in the parent
+  reports its arguments through `started`/`started.tmp` in the parent
   of its staging directory, then waits for a `release` sentinel created by the
   test before exiting. this models the real installer lifetime and handoff
   cleanup without a separate helper binary.

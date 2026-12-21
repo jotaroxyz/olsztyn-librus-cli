@@ -4,7 +4,6 @@ package render
 
 import (
 	"fmt"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -183,12 +182,7 @@ func TestTimetableViewSmallEmptyAndNoColor(t *testing.T) {
 func TestTimetableOriginalStrikeOverlay(t *testing.T) {
 	for _, noColor := range []bool{false, true} {
 		t.Run(fmt.Sprint(noColor), func(t *testing.T) {
-			t.Setenv("NO_COLOR", "")
-			if !noColor {
-				if err := os.Unsetenv("NO_COLOR"); err != nil {
-					t.Fatal(err)
-				}
-			}
+			setNoColor(t, noColor)
 			old := librus.PlanLesson{Subject: "\x1bAB😀C😀DEFGHIJKL\n", LessonNo: "3", HourFrom: "08:00", HourTo: "08:45", IsCanceled: true}
 			next := old
 			next.Subject, next.IsCanceled, next.IsSubstitutionClass = "Nowy\x00\n 😀", false, true
@@ -247,10 +241,7 @@ func TestTimetableOriginalStrikeOverlay(t *testing.T) {
 }
 
 func TestTimetableCanceledStrikeOverlay(t *testing.T) {
-	t.Setenv("NO_COLOR", "")
-	if err := os.Unsetenv("NO_COLOR"); err != nil {
-		t.Fatal(err)
-	}
+	setNoColor(t, false)
 	for _, subject := range []string{"Matematyka", "AB😀C😀DEFGHIJKL", "Język polski zawodowy"} {
 		for _, substitution := range []bool{false, true} {
 			days := timetableWeek()
@@ -456,12 +447,7 @@ func TestTimetableViewDateWindowWeekendAndLabels(t *testing.T) {
 func TestTimetableEventFocusAndOpaquePopupComposeWithRGB(t *testing.T) {
 	for _, noColor := range []bool{false, true} {
 		t.Run(fmt.Sprint(noColor), func(t *testing.T) {
-			t.Setenv("NO_COLOR", "")
-			if !noColor {
-				if err := os.Unsetenv("NO_COLOR"); err != nil {
-					t.Fatal(err)
-				}
-			}
+			setNoColor(t, noColor)
 			days := timetableWeek()
 			for i := 0; i < 5; i++ {
 				days[i].Slots = [][]librus.PlanLesson{{{Subject: "AB😀C😀DEFGHIJKL", IsCanceled: true,

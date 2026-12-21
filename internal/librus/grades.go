@@ -97,9 +97,6 @@ type weightedGrade struct {
 }
 
 func (c *Client) averagesFrom(ctx context.Context, grades []gradeRecord, names map[FlexID]string) ([]SubjectAverage, error) {
-	if len(grades) == 0 {
-		return nil, nil
-	}
 	var err error
 	var weights map[FlexID]float64
 	var eligible []weightedGrade
@@ -186,7 +183,7 @@ func (c *Client) averagesFrom(ctx context.Context, grades []gradeRecord, names m
 
 func (c *Client) Averages(ctx context.Context) ([]SubjectAverage, error) {
 	grades, err := apiList[gradeRecord](c, ctx, "Grades", "Grades")
-	if err != nil || len(grades) == 0 {
+	if err != nil {
 		return nil, err
 	}
 	return c.averagesFrom(ctx, grades, nil)

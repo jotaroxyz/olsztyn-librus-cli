@@ -23,8 +23,7 @@ type gradeComment struct {
 	Text *string
 }
 
-func (c *Client) GradeDetails(ctx context.Context, book GradeBook, id FlexID) (GradeDetails, error) {
-	var details GradeDetails
+func (c *Client) GradeDetails(ctx context.Context, book GradeBook, id FlexID) (details GradeDetails, detailErr error) {
 	if err := ctx.Err(); err != nil {
 		return details, err
 	}
@@ -32,18 +31,13 @@ func (c *Client) GradeDetails(ctx context.Context, book GradeBook, id FlexID) (G
 	if !ok {
 		return details, errMissingGradeDetails
 	}
-	var detailErr error
 	if teacherID := grade.AddedBy.Id; teacherID != "" {
-		teacher, err := c.userName(ctx, teacherID)
-		if err == nil {
-			details.Teacher = teacher
-		}
-		detailErr = err
+		details.Teacher, detailErr = c.userName(ctx, teacherID)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return details, ctxErr
 		}
-		if errors.Is(err, ErrUnauthorized) {
-			return details, err
+		if errors.Is(detailErr, ErrUnauthorized) {
+			return details, detailErr
 		}
 	}
 	for _, ref := range grade.Comments {

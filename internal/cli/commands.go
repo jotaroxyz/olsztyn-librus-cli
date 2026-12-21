@@ -27,12 +27,10 @@ func runLogin(_ commandDescriptor, ctx context.Context, deps Deps, _ []string, o
 		return ExitInterrupted
 	}
 	if err != nil {
-		fmt.Fprintln(errOut, "Błąd:", err)
-		return 1
+		return fail(errOut, fmt.Sprint(err), nil)
 	}
 	if state == nil {
-		fmt.Fprintln(errOut, "Błąd: nie udało się odczytać sesji.")
-		return 1
+		return fail(errOut, "nie udało się odczytać sesji.", nil)
 	}
 	candidate := state.Credentials
 	state.Credentials = nil
@@ -99,20 +97,22 @@ func runFrekwencja(cmd commandDescriptor, ctx context.Context, deps Deps, args [
 	if *monthArg != "" && *semesterArg != "" {
 		return fail(errOut, "--m i --semestr wykluczają się.", cmd.usage)
 	}
-	var f filter
+	var month time.Month
+	var semester int
+	scope := ""
 	if *monthArg != "" {
-		month, err := librus.ParseMonth(*monthArg)
+		parsed, err := librus.ParseMonth(*monthArg)
 		if err != nil {
 			return fail(errOut, err.Error(), cmd.usage)
 		}
-		f.month, f.scope = month, librus.MonthNamePL(month)
+		month, scope = parsed, librus.MonthNamePL(parsed)
 	}
 	if *semesterArg != "" {
-		semester, err := librus.ParseSemester(*semesterArg)
+		parsed, err := librus.ParseSemester(*semesterArg)
 		if err != nil {
 			return fail(errOut, err.Error(), cmd.usage)
 		}
-		f.semester, f.scope = semester, librus.SemesterLabel(semester)
+		semester, scope = parsed, librus.SemesterLabel(parsed)
 	}
 
 	client, code := authClient(ctx, deps, errOut)
@@ -120,18 +120,18 @@ func runFrekwencja(cmd commandDescriptor, ctx context.Context, deps Deps, args [
 		return code
 	}
 	var year *librus.SchoolYear
-	if f.month != 0 || f.semester != 0 {
+	if month != 0 || semester != 0 {
 		var err error
 		year, err = client.SchoolYear(ctx)
 		if err != nil {
 			return reportError(errOut, err)
 		}
 	}
-	if f.month != 0 && !year.IncludesMonth(f.month) {
+	if month != 0 && !year.IncludesMonth(month) {
 		if err := ctx.Err(); err != nil {
 			return reportError(errOut, err)
 		}
-		fmt.Fprintf(out, "Brak wpisów: %s.\n", f.scope)
+		fmt.Fprintf(out, "Brak wpisów: %s.\n", scope)
 		return 0
 	}
 	records, err := client.Attendances(ctx)
@@ -140,13 +140,13 @@ func runFrekwencja(cmd commandDescriptor, ctx context.Context, deps Deps, args [
 	}
 
 	if year != nil {
-		if f.month != 0 {
-			records = year.FilterMonth(records, f.month)
+		if month != 0 {
+			records = year.FilterMonth(records, month)
 		} else {
-			records = year.FilterSemester(records, f.semester)
+			records = year.FilterSemester(records, semester)
 		}
 		if len(records) == 0 {
-			fmt.Fprintf(out, "Brak wpisów: %s.\n", f.scope)
+			fmt.Fprintf(out, "Brak wpisów: %s.\n", scope)
 			return 0
 		}
 	}
@@ -155,7 +155,8 @@ func runFrekwencja(cmd commandDescriptor, ctx context.Context, deps Deps, args [
 	if err != nil {
 		return reportError(errOut, err)
 	}
-	return reportRenderError(errOut, render.Attendance(out, report, f.scope, colorEnabled(out)))
+	file, ok := out.(*os.File)
+	return reportRenderError(errOut, render.Attendance(out, report, scope, ok && render.ColorEnabled(file)))
 }
 
 func runUpdate(_ commandDescriptor, ctx context.Context, deps Deps, _ []string, out, errOut io.Writer) int {
@@ -174,11 +175,9 @@ func runUpdate(_ commandDescriptor, ctx context.Context, deps Deps, _ []string, 
 	case ctx.Err() != nil || errors.Is(err, context.Canceled):
 		return ExitInterrupted
 	case err != nil && url != "":
-		fmt.Fprintf(errOut, "Błąd: nie udało się pobrać lub uruchomić instalatora. Pobierz i uruchom instalator ręcznie: %s\n", url)
-		return 1
+		return fail(errOut, "nie udało się pobrać lub uruchomić instalatora. Pobierz i uruchom instalator ręcznie: "+url, nil)
 	case err != nil:
-		fmt.Fprintln(errOut, "Błąd: nie udało się odczytać poprawnych danych o najnowszym wydaniu z GitHuba.")
-		return 1
+		return fail(errOut, "nie udało się odczytać poprawnych danych o najnowszym wydaniu z GitHuba.", nil)
 	default:
 		fmt.Fprintln(out, "Brak nowszej wersji.")
 	}
@@ -206,20 +205,8 @@ func runUninstall(cmd commandDescriptor, ctx context.Context, deps Deps, args []
 		if errors.Is(err, context.Canceled) {
 			return ExitInterrupted
 		}
-		fmt.Fprintln(errOut, "Błąd:", err)
-		return 1
+		return fail(errOut, fmt.Sprint(err), nil)
 	}
 	fmt.Fprintln(out, "Uruchomiono deinstalator. Program i dane zostaną usunięte.")
 	return 0
-}
-
-type filter struct {
-	month    time.Month
-	semester int
-	scope    string
-}
-
-func colorEnabled(w io.Writer) bool {
-	file, ok := w.(*os.File)
-	return ok && render.ColorEnabled(file)
 }

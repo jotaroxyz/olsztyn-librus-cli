@@ -31,7 +31,7 @@ func (c *Client) EnrichSchedule(ctx context.Context, days []PlanDay) ([]PlanDay,
 		return ok
 	})
 
-	names := make(map[FlexID]string)
+	var names map[FlexID]string
 	categoriesUnavailable := false
 	if needCategories {
 		names, err = homeWorkCategoryNames(ctx, c)
@@ -43,14 +43,14 @@ func (c *Client) EnrichSchedule(ctx context.Context, days []PlanDay) ([]PlanDay,
 
 	enriched := slices.Clone(days)
 	for i, day := range days {
-		enriched[i].EventsUnavailable = eventsUnavailable
-		enriched[i].EventCategoriesUnavailable = categoriesUnavailable
-		enriched[i].UnmatchedEvents = nil
-		enriched[i].Slots = slices.Clone(day.Slots)
+		out := &enriched[i]
+		out.EventsUnavailable, out.EventCategoriesUnavailable = eventsUnavailable, categoriesUnavailable
+		out.UnmatchedEvents = nil
+		out.Slots = slices.Clone(day.Slots)
 		for j, slot := range day.Slots {
-			enriched[i].Slots[j] = slices.Clone(slot)
+			out.Slots[j] = slices.Clone(slot)
 			for k := range slot {
-				enriched[i].Slots[j][k].Events = nil
+				out.Slots[j][k].Events = nil
 			}
 		}
 	}
@@ -76,9 +76,8 @@ func planEventLesson(slots [][]PlanLesson, event PlanEvent) *PlanLesson {
 	if strings.TrimSpace(string(event.SubjectID)) == "" {
 		return nil
 	}
-	var eventTime string
+	eventTime, valid := "", true
 	if event.TimeFrom != "" {
-		var valid bool
 		eventTime, valid = planEventTime(event.TimeFrom)
 		if !valid {
 			return nil
@@ -107,13 +106,12 @@ func planEventLesson(slots [][]PlanLesson, event PlanEvent) *PlanLesson {
 }
 
 func planEventTime(value string) (string, bool) {
-	layout := "15:04"
-	if len(value) == 8 {
-		layout = "15:04:05"
+	if len(value) == 5 {
+		value += ":00"
 	}
-	parsed, err := time.Parse(layout, value)
-	if err != nil || parsed.Format(layout) != value {
+	parsed, err := time.Parse("15:04:05", value)
+	if err != nil || parsed.Format("15:04:05") != value {
 		return "", false
 	}
-	return parsed.Format("15:04:05"), true
+	return value, true
 }

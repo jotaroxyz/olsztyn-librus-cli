@@ -167,21 +167,16 @@ func (s *Store) Save(state *State) error {
 		return err
 	}
 	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
 	if _, err := tmp.Write(blob); err != nil {
 		tmp.Close()
-		os.Remove(tmpName)
 		return err
 	}
 	_ = tmp.Chmod(appdata.FileMode)
 	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
 		return err
 	}
-	if err := os.Rename(tmpName, s.Path); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	return nil
+	return os.Rename(tmpName, s.Path)
 }
 
 func (s *Store) Delete() error {

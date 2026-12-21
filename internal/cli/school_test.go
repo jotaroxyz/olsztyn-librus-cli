@@ -232,10 +232,7 @@ func TestSchoolTimetableNavigationChecksCapturedYear(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	warsaw, err := time.LoadLocation("Europe/Warsaw")
-	if err != nil {
-		t.Fatal(err)
-	}
+	warsaw := testWarsawLocation(t)
 	for _, tc := range []struct {
 		first, last string
 		shift       int

@@ -23,16 +23,10 @@ func install(ctx context.Context, url string, launch func(context.Context, strin
 		}
 	}()
 	setup := filepath.Join(dir, "librus-setup.exe")
-	if err := download(ctx, url, setup); err != nil {
+	if err := cmp.Or(download(ctx, url, setup), ctx.Err()); err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := launch(ctx, setup, dir); err != nil {
-		return err
-	}
-	return nil
+	return launch(ctx, setup, dir)
 }
 
 func download(ctx context.Context, url, path string) error {

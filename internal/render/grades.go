@@ -1,6 +1,7 @@
 package render
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"strconv"
@@ -42,10 +43,7 @@ func decimal(value float64) string {
 }
 
 func orDash(s string) string {
-	if s = schoolText(s); s == "" {
-		return "—"
-	}
-	return s
+	return cmp.Or(schoolText(s), "—")
 }
 
 func gradeSubject(name string, id librus.FlexID) string {

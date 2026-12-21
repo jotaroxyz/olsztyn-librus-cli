@@ -10,7 +10,7 @@ import (
 )
 
 func TestExams(t *testing.T) {
-	c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.RequestURI() {
 		case gatewayPrefix + "HomeWorks":
 			_, _ = io.WriteString(w, `{"HomeWorks":[
@@ -41,7 +41,6 @@ func TestExams(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	defer closeServer()
 
 	day := time.Date(2026, time.November, 2, 0, 30, 0, 0, time.FixedZone("UTC+2", 2*60*60))
 	got, err := c.Exams(context.Background(), day)
@@ -59,7 +58,7 @@ func TestExams(t *testing.T) {
 }
 
 func TestExamsSkipsUnusedCategories(t *testing.T) {
-	c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.RequestURI() != gatewayPrefix+"HomeWorks" {
 			t.Errorf("unexpected request: %s", r.URL.RequestURI())
 			http.NotFound(w, r)
@@ -73,7 +72,6 @@ func TestExamsSkipsUnusedCategories(t *testing.T) {
 			{"Content":"Egzamin","Date":"2026-11-04"}
 		]}`)
 	}))
-	defer closeServer()
 
 	day := time.Date(2026, time.November, 2, 0, 0, 0, 0, time.UTC)
 	got, err := c.Exams(context.Background(), day)

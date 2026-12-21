@@ -44,23 +44,12 @@ func hasExamHeading(s string) bool {
 	return examHeading.MatchString(strings.Join(strings.Fields(s), " "))
 }
 
-type homeWorkCategory struct {
-	Id   FlexID
-	Name string
-}
-
 func homeWorkCategoryNames(ctx context.Context, c *Client) (map[FlexID]string, error) {
-	categories, err := apiList[homeWorkCategory](c, ctx, "HomeWorks/Categories", "Categories")
+	categories, err := apiList[Subject](c, ctx, "HomeWorks/Categories", "Categories")
 	if err != nil {
 		return nil, err
 	}
-	names := map[FlexID]string{}
-	for _, category := range categories {
-		if strings.TrimSpace(string(category.Id)) != "" {
-			addUnique(names, category.Id, strings.TrimSpace(category.Name))
-		}
-	}
-	return names, nil
+	return nameMap(categories), nil
 }
 
 func (c *Client) Exams(ctx context.Context, day time.Time) ([]Exam, error) {
@@ -72,7 +61,7 @@ func (c *Client) Exams(ctx context.Context, day time.Time) ([]Exam, error) {
 	today := day.Format(dateLayout)
 	upcoming, needCategories := retainEvents(events, func(event homeWorkEvent) bool { return event.Date >= today })
 
-	names := map[FlexID]string{}
+	var names map[FlexID]string
 	if needCategories {
 		names, err = homeWorkCategoryNames(ctx, c)
 		if err != nil {

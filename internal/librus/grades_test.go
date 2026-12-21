@@ -13,7 +13,7 @@ import (
 
 func gradeClient(t *testing.T, fixtures map[string]string) *Client {
 	t.Helper()
-	c, closeServer := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		resource, prefixed := strings.CutPrefix(r.URL.RequestURI(), gatewayPrefix)
 		body, ok := fixtures[resource]
 		if !prefixed || !ok || r.Method != http.MethodGet {
@@ -23,7 +23,6 @@ func gradeClient(t *testing.T, fixtures map[string]string) *Client {
 		}
 		_, _ = io.WriteString(w, body)
 	}))
-	t.Cleanup(closeServer)
 	return c
 }
 

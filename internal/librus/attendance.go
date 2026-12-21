@@ -94,22 +94,22 @@ func Collect(ctx context.Context, fetcher Fetcher, records []Attendance, delay t
 	if err != nil {
 		return nil, err
 	}
-	rows, total, aggregateWarnings := aggregate(records, names)
-	first, last := dateRange(records)
-	return &Report{
-		Rows:      rows,
-		Total:     total,
-		Warnings:  append(warnings, aggregateWarnings...),
-		FirstDate: first,
-		LastDate:  last,
-		RawCount:  len(records),
-	}, nil
+	return aggregate(records, names, warnings), nil
 }
 
-func aggregate(records []Attendance, names map[FlexID]string) ([]Row, Row, []Warning) {
+func aggregate(records []Attendance, names map[FlexID]string, warnings []Warning) *Report {
 	unique := make(map[string]Attendance, len(records))
 	ambiguous := map[string]bool{}
+	first, last := "", ""
 	for _, record := range records {
+		if _, ok := parseDate(record.Date); ok {
+			if first == "" || record.Date < first {
+				first = record.Date
+			}
+			if record.Date > last {
+				last = record.Date
+			}
+		}
 		key := record.Date + "|" + string(record.LessonNo) + "|" + string(record.Lesson.Id)
 		if previous, ok := unique[key]; ok && previous.Type.Id != record.Type.Id {
 			ambiguous[key] = true
@@ -144,7 +144,6 @@ func aggregate(records []Attendance, names map[FlexID]string) ([]Row, Row, []War
 		total.add(kind)
 	}
 
-	var warnings []Warning
 	warn := func(kind WarningKind, count int) {
 		if count > 0 {
 			warnings = append(warnings, Warning{Kind: kind, Count: count})
@@ -164,20 +163,12 @@ func aggregate(records []Attendance, names map[FlexID]string) ([]Row, Row, []War
 	slices.SortFunc(list, func(a, b Row) int {
 		return ComparePL(a.Name, b.Name)
 	})
-	return list, total, warnings
-}
-
-func dateRange(records []Attendance) (string, string) {
-	first, last := "", ""
-	for _, record := range records {
-		if _, ok := parseDate(record.Date); ok {
-			if first == "" || record.Date < first {
-				first = record.Date
-			}
-			if record.Date > last {
-				last = record.Date
-			}
-		}
+	return &Report{
+		Rows:      list,
+		Total:     total,
+		Warnings:  warnings,
+		FirstDate: first,
+		LastDate:  last,
+		RawCount:  len(records),
 	}
-	return first, last
 }

@@ -26,11 +26,7 @@ func TestEdgePathEnvOverride(t *testing.T) {
 func TestEdgePathIgnoresMissingOverride(t *testing.T) {
 	t.Setenv("LIBRUS_EDGE_PATH", filepath.Join(t.TempDir(), "missing.exe"))
 
-	got, err := edgePath()
-	if err != nil {
-		return
-	}
-	if !isFile(got) {
+	if got, err := edgePath(); err == nil && !isFile(got) {
 		t.Fatalf("edgePath() returned non-file %q", got)
 	}
 }

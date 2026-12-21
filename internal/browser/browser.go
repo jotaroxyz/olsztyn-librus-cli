@@ -133,15 +133,13 @@ func login(ctx context.Context, credentials *session.Credentials) (*session.Stat
 			}
 			if !submitted {
 				var result int
-				err := chromedp.Run(loginCtx, chromedp.ActionFunc(func(ctx context.Context) error {
-					var err error
+				err := chromedp.Run(loginCtx, chromedp.ActionFunc(func(ctx context.Context) (err error) {
 					result, err = submitCredentials(ctx, credentials)
-					return err
+					return
 				}))
 				if ctx.Err() != nil {
 					return nil, ctx.Err()
-				}
-				if err != nil || result < 0 {
+				} else if err != nil || result < 0 {
 					return nil, errUnsafeCredentials
 				}
 				submitted = result == 1
@@ -169,18 +167,15 @@ func login(ctx context.Context, credentials *session.Credentials) (*session.Stat
 			if !stable {
 				continue
 			}
-			if credentials == nil {
-				state.Credentials = captured
-			} else {
+			if credentials != nil {
 				if !submitted || !confirmed {
 					return nil, errStoredCredentials
 				}
-				state.Credentials = credentials
+				captured = credentials
 			}
+			state.Credentials = captured
 			return state, nil
-		} else if errors.Is(err, librus.ErrUnauthorized) {
-			continue
-		} else {
+		} else if !errors.Is(err, librus.ErrUnauthorized) {
 			lastErr = err
 		}
 	}
@@ -201,9 +196,7 @@ func CleanupProfiles() error {
 	}
 	var errs []error
 	for _, match := range matches {
-		if err := os.RemoveAll(match); err != nil {
-			errs = append(errs, err)
-		}
+		errs = append(errs, os.RemoveAll(match))
 	}
 	return errors.Join(errs...)
 }
@@ -234,11 +227,7 @@ func browserPathWithDefault(defaultPath string) (string, error) {
 		os.Getenv("ProgramFiles"),
 		os.Getenv("LOCALAPPDATA"),
 	} {
-		if root == "" {
-			continue
-		}
-		path := filepath.Join(root, "Microsoft", "Edge", "Application", "msedge.exe")
-		if isFile(path) {
+		if path := filepath.Join(root, "Microsoft", "Edge", "Application", "msedge.exe"); root != "" && isFile(path) {
 			return path, nil
 		}
 	}
@@ -276,11 +265,10 @@ func defaultBrowserPath() string {
 	if expanded, expandErr := registry.ExpandString(command); expandErr == nil {
 		command = expanded
 	}
-	path := parseOpenCommand(command)
-	if !isFile(path) {
-		return ""
+	if path := parseOpenCommand(command); isFile(path) {
+		return path
 	}
-	return path
+	return ""
 }
 
 func parseOpenCommand(command string) string {
@@ -289,8 +277,8 @@ func parseOpenCommand(command string) string {
 		return ""
 	}
 	if command[0] == '"' {
-		if end := strings.Index(command[1:], `"`); end >= 0 {
-			return command[1 : end+1]
+		if path, _, ok := strings.Cut(command[1:], `"`); ok {
+			return path
 		}
 		return ""
 	}

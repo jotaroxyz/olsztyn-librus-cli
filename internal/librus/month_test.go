@@ -51,15 +51,12 @@ func TestParseMonth(t *testing.T) {
 		"oct":      time.October,
 		"november": time.November,
 		"dec":      time.December,
+
+		"1":   time.January,
+		"12":  time.December,
+		" 7 ": time.July,
 	}
 	for input, want := range cases {
-		got, err := ParseMonth(input)
-		if err != nil || got != want {
-			t.Errorf("ParseMonth(%q) = %v,%v, want %v", input, got, err, want)
-		}
-	}
-
-	for input, want := range map[string]time.Month{"1": time.January, "12": time.December, " 7 ": time.July} {
 		got, err := ParseMonth(input)
 		if err != nil || got != want {
 			t.Errorf("ParseMonth(%q) = %v,%v, want %v", input, got, err, want)

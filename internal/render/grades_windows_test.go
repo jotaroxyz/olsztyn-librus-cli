@@ -3,7 +3,6 @@
 package render
 
 import (
-	"encoding/binary"
 	"os"
 	"reflect"
 	"strings"
@@ -15,27 +14,14 @@ import (
 	"librus/internal/librus"
 )
 
-func gradeKey(key uint16) consoleInput {
-	var event consoleInput
-	event.kind = windows.KEY_EVENT
-	binary.LittleEndian.PutUint32(event.data[:], 1)
-	binary.LittleEndian.PutUint16(event.data[6:], key)
-	return event
-}
-
-func clearGradesNoColor(t *testing.T) {
+func setNoColor(t *testing.T, enabled bool) {
 	t.Helper()
-	value, hadValue := os.LookupEnv("NO_COLOR")
-	if err := os.Unsetenv("NO_COLOR"); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if hadValue {
-			_ = os.Setenv("NO_COLOR", value)
-		} else {
-			_ = os.Unsetenv("NO_COLOR")
+	t.Setenv("NO_COLOR", "")
+	if !enabled {
+		if err := os.Unsetenv("NO_COLOR"); err != nil {
+			t.Fatal(err)
 		}
-	})
+	}
 }
 
 func gradesForTest(values ...string) []librus.GradeRow {
@@ -133,12 +119,12 @@ func TestGradesGridNavigationAndResize(t *testing.T) {
 			}
 		}
 	}
-	quit, changed := view.handle(gradeKey(windows.VK_RIGHT), 64, 12)
+	quit, changed := view.handle(timetableKey(windows.VK_RIGHT), 64, 12)
 	if quit || !changed || view.selected != 1 {
 		t.Fatalf("right: quit=%v changed=%v selected=%d", quit, changed, view.selected)
 	}
 	view.selected = 0
-	view.handle(gradeKey(windows.VK_DOWN), 64, 12)
+	view.handle(timetableKey(windows.VK_DOWN), 64, 12)
 	if view.selected != 3 {
 		t.Fatalf("down chose grade %d; want nearest next row, grade 3", view.selected)
 	}
@@ -171,7 +157,7 @@ func TestGradesGridNavigationAndResize(t *testing.T) {
 		for _, key := range []uint16{windows.VK_LEFT, windows.VK_RIGHT, windows.VK_UP, windows.VK_DOWN} {
 			copy := *view
 			copy.selected = current
-			copy.handle(gradeKey(key), 64, 12)
+			copy.handle(timetableKey(key), 64, 12)
 			if !visited[copy.selected] {
 				visited[copy.selected] = true
 				queue = append(queue, copy.selected)
@@ -192,7 +178,7 @@ func TestGradesGridNavigationAndResize(t *testing.T) {
 	}
 	weighted := newGradesView(rows, nil, false)
 	weighted.selected = 2
-	weighted.handle(gradeKey(windows.VK_DOWN), 64, 12)
+	weighted.handle(timetableKey(windows.VK_DOWN), 64, 12)
 	if weighted.selected != 3 {
 		t.Fatalf("down skipped nearer row in favor of a farther aligned grade: %d", weighted.selected)
 	}
@@ -234,7 +220,7 @@ func TestGradesNarrowResizePreservesReveal(t *testing.T) {
 }
 
 func TestGradesCellColorClippingAndPinnedBorders(t *testing.T) {
-	clearGradesNoColor(t)
+	setNoColor(t, false)
 	view := newGradesView(gradesForTest("2-", "4+", "3", "long-grade", "np", "", "bz"), []librus.SubjectAverage{{SubjectID: "math", Average: 4.25}}, true)
 	colors := []uint16{0x4f, 0x2f, 0x6f, 0x8f, 0x8f, 0x8f, 0x8f}
 	values := []string{" 2- ", " 4+ ", " 3  ", "lon…", " np ", " —  ", " bz "}
@@ -253,7 +239,7 @@ func TestGradesCellColorClippingAndPinnedBorders(t *testing.T) {
 				t.Fatalf("old selection marker remained: %q", glyph)
 			}
 		}
-		view.handle(gradeKey(windows.VK_RIGHT), 64, 24)
+		view.handle(timetableKey(windows.VK_RIGHT), 64, 24)
 		if view.selected == selected {
 			t.Fatalf("right did not move from grade %d", selected)
 		}
@@ -276,7 +262,7 @@ func TestGradesCellColorClippingAndPinnedBorders(t *testing.T) {
 		if small := view.draw(size[0], size[1]); hasGradesGlyph(small, "┌") || !strings.Contains(gradesLine(small, 2, 1, size[0]-2), "64 × 12") {
 			t.Fatalf("terminal size %v did not show minimum size warning", size)
 		}
-		if quit, changed := view.handle(gradeKey(windows.VK_RETURN), size[0], size[1]); quit || changed || view.detail {
+		if quit, changed := view.handle(timetableKey(windows.VK_RETURN), size[0], size[1]); quit || changed || view.detail {
 			t.Fatalf("undersized terminal opened details: size=%v", size)
 		}
 	}
@@ -437,7 +423,7 @@ func TestGradesDetailModalScrollCloseAndMouseIgnored(t *testing.T) {
 		Teacher: "Anna Nauczycielka", Comments: []string{"Opis\n" + strings.Repeat("długi komentarz ", 40)},
 	}}
 	overview := view.draw(80, 20)
-	view.handle(gradeKey(windows.VK_RETURN), 80, 20)
+	view.handle(timetableKey(windows.VK_RETURN), 80, 20)
 	if !view.detail || view.selected != 0 {
 		t.Fatalf("Enter did not open selected grade: detail=%v selected=%d", view.detail, view.selected)
 	}
@@ -469,7 +455,7 @@ func TestGradesDetailModalScrollCloseAndMouseIgnored(t *testing.T) {
 		t.Fatalf("modal bottom border: %q / %q", got, gradesGlyph(frame, x+popupWidth-1, y+popupHeight-1))
 	}
 	for i := 0; i < 20; i++ {
-		view.handle(gradeKey(windows.VK_DOWN), 80, 20)
+		view.handle(timetableKey(windows.VK_DOWN), 80, 20)
 	}
 	frame = view.draw(80, 20)
 	if view.detailOffset == 0 || gradesGlyph(frame, x+2, y+popupHeight-2) == " " {
@@ -481,7 +467,7 @@ func TestGradesDetailModalScrollCloseAndMouseIgnored(t *testing.T) {
 	if quit || changed || view.selected != selected || !view.detail {
 		t.Fatalf("mouse changed the view: quit=%v changed=%v selected=%d", quit, changed, view.selected)
 	}
-	view.handle(gradeKey(windows.VK_ESCAPE), 80, 20)
+	view.handle(timetableKey(windows.VK_ESCAPE), 80, 20)
 	if view.detail || view.selected != selected {
 		t.Fatalf("Escape changed selection or left modal open: detail=%v selected=%d", view.detail, view.selected)
 	}
@@ -489,7 +475,7 @@ func TestGradesDetailModalScrollCloseAndMouseIgnored(t *testing.T) {
 		t.Fatal("closing modal did not restore unchanged overview")
 	}
 	view.openDetail(view.selected)
-	if quit, _ := view.handle(gradeKey('Q'), 80, 20); !quit {
+	if quit, _ := view.handle(timetableKey('Q'), 80, 20); !quit {
 		t.Fatal("Q did not exit while the modal was open")
 	}
 }
@@ -499,10 +485,10 @@ func TestGradesKeyboardOnlyAndEnter(t *testing.T) {
 	if quit, changed := view.handle(consoleInput{kind: 2}, 64, 20); quit || changed || view.selected != 0 {
 		t.Fatalf("mouse input changed selection: quit=%v changed=%v selected=%d", quit, changed, view.selected)
 	}
-	if quit, changed := view.handle(gradeKey(windows.VK_RETURN), 64, 20); quit || !changed || !view.detail {
+	if quit, changed := view.handle(timetableKey(windows.VK_RETURN), 64, 20); quit || !changed || !view.detail {
 		t.Fatalf("Enter did not open details: quit=%v changed=%v detail=%v", quit, changed, view.detail)
 	}
-	if quit, _ := view.handle(gradeKey('Q'), 64, 20); !quit {
+	if quit, _ := view.handle(timetableKey('Q'), 64, 20); !quit {
 		t.Fatal("Q did not exit the TUI")
 	}
 }
