@@ -248,7 +248,6 @@ func TestScheduleTeachers(t *testing.T) {
 			}))
 			defer closeServer()
 
-			// each call has its own cache, including failed and empty lookups.
 			for call := 1; call <= 2; call++ {
 				days, err := c.Schedule(ctx, time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC), false)
 				if !errors.Is(err, tc.wantErr) {

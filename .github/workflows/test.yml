@@ -40,7 +40,6 @@ jobs:
       - name: Non-Windows build fails with a clear message
         shell: pwsh
         run: |
-          # Native stderr becomes a terminating error under ErrorActionPreference=Stop.
           $ErrorActionPreference = 'Continue'
           $env:GOOS = 'linux'
           $out = (go build ./... 2>&1 | Out-String)
@@ -53,5 +52,4 @@ jobs:
           if ($out -notmatch 'build constraints exclude all Go files') {
             throw "GOOS=linux go build did not report build constraints:`n$out"
           }
-          # The runner exits with $LASTEXITCODE after this script, and go build exits 1 on purpose here.
           exit 0

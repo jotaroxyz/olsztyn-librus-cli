@@ -12,7 +12,6 @@ type PlanEvent struct {
 	Date, TimeFrom, Category, Content string
 }
 
-// EnrichSchedule adds agenda events for exactly the supplied local calendar dates.
 func (c *Client) EnrichSchedule(ctx context.Context, days []PlanDay) ([]PlanDay, error) {
 	if len(days) == 0 {
 		return days, nil

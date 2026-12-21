@@ -1,6 +1,5 @@
 //go:build windows
 
-// Package installation manages the installed librus-cli locations and user PATH.
 package installation
 
 import (
@@ -19,7 +18,6 @@ import (
 
 const environmentKey = `Environment`
 
-// pathStore provides access to the current user's PATH value.
 type pathStore interface {
 	read() (string, error)
 	write(string) error
@@ -73,8 +71,6 @@ func (registryPathStore) remove() error {
 	}
 }
 
-// HasLegacyPathConflict reports whether both old and new installation paths
-// are present in the stored or effective current user's PATH.
 func HasLegacyPathConflict() (bool, error) {
 	store := registryPathStore{}
 	stored, err := store.read()
@@ -84,7 +80,6 @@ func HasLegacyPathConflict() (bool, error) {
 	return hasPathConflictValues(stored, os.Getenv("PATH"), appdata.LegacyDir(), appdata.Dir()), nil
 }
 
-// Convert removes the old installation directory and its exact PATH entries.
 func Convert(ctx context.Context) error {
 	legacyDir, currentDir := appdata.LegacyDir(), appdata.Dir()
 	executable, err := os.Executable()

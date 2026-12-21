@@ -37,12 +37,10 @@ func Averages(w io.Writer, rows []librus.SubjectAverage) error {
 	return err
 }
 
-// decimal formats an average with two places and a Polish decimal comma.
 func decimal(value float64) string {
 	return strings.Replace(strconv.FormatFloat(value, 'f', 2, 64), ".", ",", 1)
 }
 
-// orDash is the sanitized text, or an em dash when there is none.
 func orDash(s string) string {
 	if s = schoolText(s); s == "" {
 		return "—"

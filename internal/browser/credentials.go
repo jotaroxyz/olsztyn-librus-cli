@@ -73,7 +73,6 @@ func postedCredentials(request *network.Request) *session.Credentials {
 	return &session.Credentials{Username: values.Get("Username"), Password: values.Get("Password")}
 }
 
-// credentialCapture follows only the current top-frame login attempt.
 type credentialCapture struct {
 	mu         sync.Mutex
 	frame      cdp.FrameID
@@ -135,7 +134,6 @@ func (c *credentialCapture) event(event any) {
 		}
 	case *network.EventResponseReceived:
 		if event.RequestID == c.request && trustedLoginURL(event.Response.URL) {
-			// a failed form submission renders the login page with HTTP 200.
 			c.clear(true)
 		}
 	case *network.EventLoadingFailed:
@@ -161,7 +159,6 @@ func (c *credentialCapture) version() uint64 {
 	return c.revision
 }
 
-// validation must use cookies from the same login attempt as the captured POST.
 func (c *credentialCapture) validated(revision uint64) (*session.Credentials, bool, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -183,7 +180,6 @@ func trustedLoginFrame(frame *cdp.Frame) bool {
 		(frame.SecurityOrigin == "https://"+loginHost || frame.SecurityOrigin == "https://"+loginHost+":443")
 }
 
-// a unique context binds the evaluation to this document even across process changes.
 func credentialWorld(ctx context.Context) (string, error) {
 	tree, err := page.GetFrameTree().Do(ctx)
 	if err != nil {

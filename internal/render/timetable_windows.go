@@ -13,7 +13,6 @@ import (
 	"librus/internal/librus"
 )
 
-// TimetableView keeps redirected output identical to Timetable.
 func TimetableView(ctx context.Context, in io.Reader, out io.Writer, days []librus.PlanDay, load func(context.Context, time.Time, time.Time) ([]librus.PlanDay, error)) (err error) {
 	if !Interactive(in, out) {
 		return Timetable(out, days)
@@ -42,7 +41,6 @@ func TimetableView(ctx context.Context, in io.Reader, out io.Writer, days []libr
 				}
 			}
 			if view.popup.Right > 0 {
-				// blit only the popup after RGB spans; the rest must retain true color.
 				region := view.popup
 				origin := uintptr(uint16(region.Left)) | uintptr(uint16(region.Top))<<16
 				region.Left, region.Right = region.Left+window.Left, region.Right+window.Left
@@ -64,7 +62,7 @@ type timetableDisplayLesson struct {
 
 type timetableLine struct {
 	text   string
-	strike int // utf-16 length of the struck subject at the start of this line.
+	strike int
 }
 
 type timetableBlock struct {
@@ -114,7 +112,6 @@ func (v *timetableView) startLoad(weeks int) bool {
 	if v.loading || v.load == nil || len(v.days) == 0 {
 		return false
 	}
-	// whole weeks from the current view dates; week paging is the only caller.
 	first := v.days[0].Date.AddDate(0, 0, 7*weeks)
 	last := v.days[len(v.days)-1].Date.AddDate(0, 0, 7*weeks)
 	requestCtx, cancel := context.WithCancel(v.ctx)

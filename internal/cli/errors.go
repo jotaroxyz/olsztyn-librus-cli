@@ -31,7 +31,6 @@ var fetchErrorMessages = []errorMessage{
 	{librus.ErrSchoolCalendar, "Brak poprawnego kalendarza roku szkolnego dla Twojej klasy."},
 }
 
-// reportSessionError turns a session error into one Polish line and an exit code.
 func reportSessionError(errOut io.Writer, err error) int {
 	for _, message := range sessionErrorMessages {
 		if errors.Is(err, message.target) {
@@ -65,7 +64,6 @@ func reportRenderError(errOut io.Writer, err error) int {
 	return 0
 }
 
-// missingDependency reports a dependency that main.go failed to wire.
 func missingDependency(errOut io.Writer, what string) int {
 	fmt.Fprintf(errOut, "Błąd: brak konfiguracji: %s.\n", what)
 	return 1

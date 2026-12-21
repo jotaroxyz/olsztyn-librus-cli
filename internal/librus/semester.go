@@ -6,7 +6,6 @@ import (
 	"strings"
 )
 
-// ParseSemester accepts 1 or 2.
 func ParseSemester(s string) (int, error) {
 	n, err := strconv.Atoi(strings.TrimSpace(s))
 	if err != nil || n < 1 || n > 2 {

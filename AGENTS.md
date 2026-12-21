@@ -12,6 +12,12 @@ user may also consent to remembering captured credentials for one automatic
 browser login after session expiry. other commands replay that session against
 the school's web API.
 
+## docs/comments
+
+- durable rationale lives in `docs/adr/` (index in `docs/adr/README.md`).
+- Go comments are gated by `comments_test.go`; don't add comments for
+  rationale, add or update an ADR instead.
+
 ## Hard constraints
 
 **Windows only, on purpose.** `main.go`, `internal/cli`, `internal/session`,

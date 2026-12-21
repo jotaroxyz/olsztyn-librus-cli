@@ -35,7 +35,7 @@ func resolveNames(ctx context.Context, fetcher Fetcher, records []Attendance, de
 		warnings = append(warnings, Warning{Kind: WarnSubjectCatalog})
 	}
 
-	candidates := maps.Clone(unresolved) // a later week may still repair a conflicting name
+	candidates := maps.Clone(unresolved)
 	fallback := map[FlexID]string{}
 	weeks, idsByWeek := fallbackWeeks(records, candidates)
 	fetched := false
@@ -68,7 +68,6 @@ func resolveNames(ctx context.Context, fetcher Fetcher, records []Attendance, de
 		}
 		for _, entry := range timetable {
 			id, name := entry.Lesson.Id, strings.TrimSpace(entry.Subject.Name)
-			// Check all candidates in fetched data, even after finding a name.
 			if candidates[id] && name != "" {
 				addUnique(fallback, id, name)
 				delete(unresolved, id)
@@ -100,7 +99,7 @@ func catalogNames(ctx context.Context, fetcher Fetcher, pending map[FlexID]bool,
 	needed := map[FlexID]bool{}
 	for lesson, subject := range links {
 		if subject == "" {
-			delete(pending, lesson) // an ambiguous catalog link cannot be repaired by fallback
+			delete(pending, lesson)
 		} else {
 			needed[subject] = true
 		}
@@ -120,7 +119,7 @@ func catalogNames(ctx context.Context, fetcher Fetcher, pending map[FlexID]bool,
 	}
 	for lesson, subject := range links {
 		if name, ok := bySubject[subject]; ok {
-			delete(pending, lesson) // a catalog name or a catalog conflict takes precedence
+			delete(pending, lesson)
 			if name != "" {
 				names[lesson] = name
 			}
@@ -139,7 +138,6 @@ func enrichmentError(ctx context.Context, err error) error {
 	return nil
 }
 
-// addUnique ignores missing values and marks conflicting values with an empty string.
 func addUnique[V ~string](values map[FlexID]V, id FlexID, value V) {
 	if value == "" {
 		return
@@ -151,7 +149,6 @@ func addUnique[V ~string](values map[FlexID]V, id FlexID, value V) {
 	}
 }
 
-// fallbackWeeks returns the dense weeks holding unresolved lesson ids, newest first.
 func fallbackWeeks(records []Attendance, candidates map[FlexID]bool) ([]string, map[string]map[FlexID]bool) {
 	idsByWeek := map[string]map[FlexID]bool{}
 	for _, record := range records {

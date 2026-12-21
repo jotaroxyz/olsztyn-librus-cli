@@ -105,7 +105,6 @@ func TestTimetableEventSplitGeometry(t *testing.T) {
 func TestTimetableEventNavigationAndReflow(t *testing.T) {
 	view := &timetableView{days: timetableEventDays()}
 	view.draw(80, 24)
-	// every card must be reachable even when the nearest event is in the middle of a stack.
 	seen := map[int]bool{0: true}
 	queue := []int{0}
 	for len(queue) > 0 {
@@ -128,9 +127,9 @@ func TestTimetableEventNavigationAndReflow(t *testing.T) {
 		key  uint16
 		want int
 	}{
-		{0, windows.VK_DOWN, 4}, // lessons stay in the left lane.
+		{0, windows.VK_DOWN, 4},
 		{1, windows.VK_DOWN, 2}, {2, windows.VK_DOWN, 3},
-		{3, windows.VK_DOWN, 4}, // no event lane in the next group.
+		{3, windows.VK_DOWN, 4},
 		{6, windows.VK_UP, 4}, {3, windows.VK_LEFT, 0},
 		{4, windows.VK_UP, 0}, {7, windows.VK_UP, 5},
 		{7, windows.VK_DOWN, 7},

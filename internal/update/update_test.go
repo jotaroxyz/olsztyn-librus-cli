@@ -195,7 +195,6 @@ func TestNotifyFetchFailureUsesStaleCache(t *testing.T) {
 		t.Fatalf("cache = %+v, ok = %v", c, ok)
 	}
 
-	// A failed fetch still refreshes checked_at, so the next run stays offline.
 	Notify(context.Background(), "1.3.0", &out, path)
 	if calls != 1 {
 		t.Fatalf("HTTP calls = %d, want 1", calls)

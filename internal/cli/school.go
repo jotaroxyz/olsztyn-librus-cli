@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"io"
 	"time"
-	_ "time/tzdata" // Windows may not have an IANA time zone database.
+	_ "time/tzdata"
 
 	"librus/internal/librus"
 	"librus/internal/render"

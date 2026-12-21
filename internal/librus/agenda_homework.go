@@ -13,7 +13,6 @@ type Assignment struct {
 	DueDate string
 }
 
-// Homework sorts by due date and keeps undated or invalid due dates at the end in api order.
 func (c *Client) Homework(ctx context.Context) ([]Assignment, error) {
 	items, err := apiList[Assignment](c, ctx, "HomeWorkAssignments", "HomeWorkAssignments")
 	if err != nil {

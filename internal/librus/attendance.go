@@ -7,7 +7,6 @@ import (
 	"time"
 )
 
-// DefaultDelay is the pause between timetable requests.
 const DefaultDelay = 250 * time.Millisecond
 
 type Row struct {
@@ -20,7 +19,6 @@ type Row struct {
 	Unknown int
 }
 
-// WarningKind identifies a problem found while collecting attendance.
 type WarningKind int
 
 const (
@@ -32,7 +30,6 @@ const (
 	WarnUnresolvedNames
 )
 
-// Warning is a countable problem; the renderer turns it into a sentence.
 type Warning struct {
 	Kind  WarningKind
 	Count int
@@ -58,9 +55,6 @@ const (
 	kindExempt
 )
 
-// attendanceType maps the Librus attendance type id to a counter: 100
-// presence, 2 late, 3 excused (U), 1 absent (NU), 4 exempt (ZW). An unmapped
-// id is unknown.
 var attendanceType = map[string]entryKind{
 	"100": kindPresent,
 	"2":   kindLate,
@@ -69,15 +63,11 @@ var attendanceType = map[string]entryKind{
 	"4":   kindExempt,
 }
 
-// counters are the Row fields in entryKind order, so add indexes them without
-// a switch.
 func (r *Row) add(kind entryKind) {
 	counters := [...]*int{&r.Unknown, &r.Present, &r.Late, &r.Excused, &r.Absent, &r.Exempt}
 	*counters[kind]++
 }
 
-// PercentTenths returns the attendance percentage in tenths of a percent,
-// rounded half up, and false when the row has no scoreable entries.
 func PercentTenths(row Row) (int, bool) {
 	numerator := row.Present + row.Late
 	denominator := row.Present + row.Late + row.Excused + row.Absent
@@ -177,8 +167,6 @@ func aggregate(records []Attendance, names map[FlexID]string) ([]Row, Row, []War
 	return list, total, warnings
 }
 
-// dateRange returns the earliest and latest parseable record date, or "" for none.
-// parseDate only accepts the ISO layout, so string order is date order.
 func dateRange(records []Attendance) (string, string) {
 	first, last := "", ""
 	for _, record := range records {

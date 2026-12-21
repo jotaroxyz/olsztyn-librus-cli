@@ -23,9 +23,6 @@ type gradeComment struct {
 	Text *string
 }
 
-// GradeDetails resolves only the references of a grade in book, the
-// GradeBook returned by GradesBook. A partial result is retained when
-// one of its lookups fails.
 func (c *Client) GradeDetails(ctx context.Context, book GradeBook, id FlexID) (GradeDetails, error) {
 	var details GradeDetails
 	if err := ctx.Err(); err != nil {
@@ -69,7 +66,6 @@ func (c *Client) GradeDetails(ctx context.Context, book GradeBook, id FlexID) (G
 	return details, detailErr
 }
 
-// userName resolves the first and last name fields the Users endpoint fills.
 func (c *Client) userName(ctx context.Context, id FlexID) (string, error) {
 	user, err := apiGradeDetail(c, ctx, "Users", "User", id, func(user gradeUser) bool {
 		return (user.Id == "" || user.Id == id) && (user.FirstName != nil || user.LastName != nil)

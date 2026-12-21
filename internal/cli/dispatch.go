@@ -16,11 +16,8 @@ import (
 	"librus/internal/version"
 )
 
-// ExitInterrupted is the exit code of a cancelled command.
 const ExitInterrupted = 130
 
-// Deps keeps the command layer testable: main supplies the real dependencies,
-// tests can supply fakes.
 type Deps struct {
 	Store                *session.Store
 	Login                func(context.Context) (*session.State, error)
@@ -37,7 +34,6 @@ type Deps struct {
 	Stderr               io.Writer
 }
 
-// stdin is the interactive input, defaulting to the process stdin.
 func (d Deps) stdin() io.Reader {
 	if d.Stdin == nil {
 		return os.Stdin
@@ -88,8 +84,6 @@ func Run(ctx context.Context, args []string, deps Deps) int {
 	return code
 }
 
-// commandDescriptor describes one command; dispatch, the global usage
-// list and the update-notice skip all read this table.
 type commandDescriptor struct {
 	name                string
 	aliases             []string
@@ -124,7 +118,6 @@ func init() {
 	}
 }
 
-// lookupCommand finds a descriptor by name or alias.
 func lookupCommand(name string) (commandDescriptor, bool) {
 	for _, cmd := range commands {
 		if cmd.name == name || slices.Contains(cmd.aliases, name) {

@@ -48,7 +48,6 @@ func freeBlob(b dataBlob) {
 	}
 }
 
-// seal encrypts with DPAPI for the current Windows user and prepends the magic header.
 func seal(plain []byte) ([]byte, error) {
 	in := newBlob(plain)
 	ent := newBlob(entropy)

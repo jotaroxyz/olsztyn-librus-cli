@@ -7,7 +7,6 @@ import (
 	"io"
 )
 
-// plainUsage writes the usage line of a command without options.
 func plainUsage(name string) func(io.Writer) {
 	return func(w io.Writer) { fmt.Fprintln(w, "Użycie: librus "+name) }
 }
@@ -58,7 +57,6 @@ func frekwencjaUsage(w io.Writer) {
 `)
 }
 
-// schoolUsageArgs is the options part of a school command's usage line.
 var schoolUsageArgs = map[string]string{
 	"grades":    " [--average]",
 	"timetable": " [--tomorrow | --d DATA]",

@@ -24,7 +24,6 @@ var (
 	setConsoleCursor      = consoleKernel32.NewProc("SetConsoleCursorInfo")
 )
 
-// Interactive requires console input and output; pipes keep the plain report.
 func Interactive(in io.Reader, out io.Writer) bool {
 	input, inputOK := in.(*os.File)
 	output, outputOK := out.(*os.File)
@@ -38,8 +37,6 @@ func Interactive(in io.Reader, out io.Writer) bool {
 		windows.GetConsoleScreenBufferInfo(windows.Handle(output.Fd()), &info) == nil
 }
 
-// headingAttr resolves the heading attribute and NO_COLOR for a view:
-// cyan headings normally, plain white when NO_COLOR is set.
 func headingAttr() (heading uint16, noColor bool) {
 	_, noColor = os.LookupEnv("NO_COLOR")
 	if noColor {
@@ -57,7 +54,6 @@ func consoleCall(proc *windows.LazyProc, args ...uintptr) error {
 	return nil
 }
 
-// INPUT_RECORD contains a DWORD-aligned, 16-byte event union.
 type consoleInput struct {
 	kind uint16
 	_    uint16
@@ -121,8 +117,6 @@ func (frame consoleFrame) popup(header string, lines []string, offset int, headi
 	return offset, windows.SmallRect{Left: int16(x), Top: int16(y), Right: int16(x + popupWidth - 1), Bottom: int16(y + popupHeight - 1)}
 }
 
-// errConsoleVirtualTerminal marks a screen buffer that rejected VT output mode;
-// the caller falls back to the plain report.
 var errConsoleVirtualTerminal = errors.New("console virtual terminal unavailable")
 
 type consoleScreen struct {
@@ -134,8 +128,6 @@ type consoleScreen struct {
 	cleanups  []func() error
 }
 
-// openConsoleScreen creates and activates an alternate screen buffer. Cleanups
-// registered as setup advances run in reverse, mirroring deferred restores.
 func openConsoleScreen(in io.Reader, out io.Writer, virtualTerminal bool) (*consoleScreen, error) {
 	input := windows.Handle(in.(*os.File).Fd())
 	original := windows.Handle(out.(*os.File).Fd())
@@ -196,7 +188,6 @@ func (s *consoleScreen) writeRegion(frame consoleFrame, origin uintptr, region *
 		size, origin, uintptr(unsafe.Pointer(region)))
 }
 
-// consoleHooks are the per-view parts of the run loop; nil hooks are skipped.
 type consoleHooks struct {
 	poll      func() bool
 	resize    func(width, height int)

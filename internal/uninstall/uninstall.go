@@ -17,8 +17,6 @@ import (
 	"librus/internal/update"
 )
 
-// Run removes saved data and launches the Inno Setup uninstaller after the
-// current process exits. The uninstaller cannot delete a running librus.exe.
 func Run(ctx context.Context, store *session.Store) error {
 	var errs []error
 	if err := removeData(store); err != nil {
@@ -46,8 +44,6 @@ func Run(ctx context.Context, store *session.Store) error {
 	return errors.Join(errs...)
 }
 
-// removeData deletes the files this program owns. The installer shares this
-// directory, so the directory itself is never removed.
 func removeData(store *session.Store) error {
 	var errs []error
 	if store != nil {
@@ -94,7 +90,7 @@ func launch(uninstaller string) error {
 	cmd.Dir = os.TempDir()
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		HideWindow:    true,
-		CreationFlags: 0x00000008 | 0x00000200, // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+		CreationFlags: 0x00000008 | 0x00000200,
 	}
 	if err := cmd.Start(); err != nil {
 		os.Remove(path)

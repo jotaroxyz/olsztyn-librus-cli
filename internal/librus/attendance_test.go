@@ -115,7 +115,6 @@ func TestCollectMapsNamesAndWarns(t *testing.T) {
 	if report.FirstDate != "2024-03-04" || report.LastDate != "2024-03-06" {
 		t.Errorf("date range = %s – %s", report.FirstDate, report.LastDate)
 	}
-	// Polish collation order.
 	names := []string{report.Rows[0].Name, report.Rows[1].Name, report.Rows[2].Name}
 	if strings.Join(names, ",") != "Biologia,Fizyka,Matematyka" {
 		t.Errorf("row order = %v", names)

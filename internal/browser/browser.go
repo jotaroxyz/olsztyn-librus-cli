@@ -25,7 +25,6 @@ const (
 	pollInterval = 1500 * time.Millisecond
 )
 
-// profilePrefix names the throwaway browser profile directories.
 const profilePrefix = "librus-login-"
 
 var (
@@ -34,14 +33,10 @@ var (
 	errStoredCredentials  = errors.New("zapisane dane logowania nie przywróciły dostępu; uruchom librus login")
 )
 
-// Login opens a visible browser window, waits for the user to log in, and
-// returns the cookies needed for the API. Headless browsers are blocked by
-// the school WAF, so the window must stay visible.
 func Login(ctx context.Context) (*session.State, error) {
 	return login(ctx, nil)
 }
 
-// LoginWithCredentials uses the same visible browser as manual login.
 func LoginWithCredentials(ctx context.Context, credentials *session.Credentials) (*session.State, error) {
 	if credentials == nil || credentials.Username == "" || credentials.Password == "" {
 		return nil, errors.New("brak zapisanych danych logowania; uruchom librus login")
@@ -200,7 +195,6 @@ func prepareProfile(profile string) error {
 	return os.WriteFile(filepath.Join(path, "Preferences"), []byte(`{"credentials_enable_service":false,"profile":{"password_manager_enabled":false},"autofill":{"profile_enabled":false,"credit_card_enabled":false}}`), 0o600)
 }
 
-// CleanupProfiles deletes profile directories left behind by a killed login.
 func CleanupProfiles() error {
 	matches, err := filepath.Glob(filepath.Join(os.TempDir(), profilePrefix+"*"))
 	if err != nil {

@@ -31,7 +31,6 @@ var (
 )
 
 func TestSchoolReports(t *testing.T) {
-	// Still Sunday in UTC, already Monday in Warsaw.
 	rollover := time.Date(2026, 11, 1, 23, 30, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		command  string
@@ -107,7 +106,6 @@ Niedziela, 08.11.2026
 `},
 		{"Sunday to Monday", time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC), true, "2026-11-02",
 			"Plan lekcji\n\nPoniedziałek, 02.11.2026\n  Nr 1 · Biologia\n"},
-		// Thursday UTC is already Friday in Warsaw: tomorrow must be Saturday, not Friday or Monday.
 		{"exact weekend tomorrow", time.Date(2026, 11, 5, 23, 30, 0, 0, time.UTC), true, "2026-11-02",
 			"Plan lekcji\n\nSobota, 07.11.2026\n  Nr 2 · Fizyka\n"},
 	} {
@@ -486,7 +484,6 @@ func TestSchoolGradingSystemErrors(t *testing.T) {
 		})
 	}
 
-	// Exercise error precedence without a canceled context masking the wrapped error.
 	var errOut bytes.Buffer
 	err := fmt.Errorf("%w: %w: %w", librus.ErrGradingSystem, librus.ErrUnauthorized, context.Canceled)
 	if code := reportError(&errOut, err); code != ExitInterrupted || errOut.Len() != 0 {

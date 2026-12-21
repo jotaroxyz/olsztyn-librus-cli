@@ -7,10 +7,6 @@ import (
 	"time"
 )
 
-// monthEntry is one row of the single month table: the canonical Polish
-// name (the MonthNamePL output) plus every accepted input alias. The
-// lookup map and the output names are both derived from this table, so
-// they cannot drift apart.
 type monthEntry struct {
 	month   time.Month
 	namePL  string
@@ -42,8 +38,6 @@ func init() {
 	}
 }
 
-// ParseMonth accepts a Polish or English month name, a common abbreviation,
-// or a number 1-12.
 func ParseMonth(s string) (time.Month, error) {
 	key := strings.ToLower(strings.TrimSpace(s))
 	if n, err := strconv.Atoi(key); err == nil && n >= 1 && n <= 12 {
@@ -62,8 +56,6 @@ func parseDate(s string) (time.Time, bool) {
 	return day, err == nil
 }
 
-// MonthNamePL returns the canonical Polish month name: the diacritic
-// form, never a bare alias such as "styczen".
 func MonthNamePL(m time.Month) string {
 	if m < time.January || m > time.December {
 		return ""

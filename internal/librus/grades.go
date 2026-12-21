@@ -12,7 +12,6 @@ import (
 	"strings"
 )
 
-// ErrGradingSystem indicates that a setting needed for the average was unavailable or invalid.
 var ErrGradingSystem = errors.New("brak wiarygodnych ustawień oceniania")
 
 type GradeRow struct {
@@ -41,8 +40,6 @@ type gradeRecord struct {
 	IsConstituent                             *bool
 }
 
-// GradeBook is one fetched Grades page: display rows, the detail records
-// keyed by grade id, and the raw records for weighted averages.
 type GradeBook struct {
 	Rows    []GradeRow
 	records []gradeRecord
@@ -50,8 +47,6 @@ type GradeBook struct {
 	names   map[FlexID]string
 }
 
-// GradesBook fetches grades once and returns rows plus the explicit
-// detail index and records needed by GradeDetails and Averages.
 func (c *Client) GradesBook(ctx context.Context) (GradeBook, error) {
 	grades, err := apiList[gradeRecord](c, ctx, "Grades", "Grades")
 	if err != nil || len(grades) == 0 {
@@ -101,9 +96,6 @@ type weightedGrade struct {
 	rule   byte
 }
 
-// averagesFrom computes weighted averages from already-fetched grade
-// records. A nil names map means subject names are fetched only when a total
-// needs one.
 func (c *Client) averagesFrom(ctx context.Context, grades []gradeRecord, names map[FlexID]string) ([]SubjectAverage, error) {
 	if len(grades) == 0 {
 		return nil, nil
@@ -192,8 +184,6 @@ func (c *Client) averagesFrom(ctx context.Context, grades []gradeRecord, names m
 	return rows, nil
 }
 
-// Averages fetches grades and computes weighted averages. Subject names are
-// fetched only when an average needs one.
 func (c *Client) Averages(ctx context.Context) ([]SubjectAverage, error) {
 	grades, err := apiList[gradeRecord](c, ctx, "Grades", "Grades")
 	if err != nil || len(grades) == 0 {
@@ -202,8 +192,6 @@ func (c *Client) Averages(ctx context.Context) ([]SubjectAverage, error) {
 	return c.averagesFrom(ctx, grades, nil)
 }
 
-// AveragesFor computes weighted averages from an already-fetched GradeBook,
-// without fetching the Grades or Subjects lists again.
 func (c *Client) AveragesFor(ctx context.Context, book GradeBook) ([]SubjectAverage, error) {
 	return c.averagesFrom(ctx, book.records, book.names)
 }
@@ -288,7 +276,6 @@ type gradeTotal struct {
 }
 
 func (t *gradeTotal) add(value, weight float64) {
-	// normalize by the largest weight seen so finite weights cannot overflow the sums.
 	if weight > t.scale {
 		ratio := t.scale / weight
 		t.points *= ratio

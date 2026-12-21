@@ -30,7 +30,6 @@ func (v *timetableView) page() []librus.PlanDay {
 	return weekdays
 }
 
-// addBlock appends a selectable block and its card index.
 func (v *timetableView) addBlock(blocks ...timetableBlock) {
 	for _, block := range blocks {
 		v.cards = append(v.cards, len(v.blocks))
@@ -120,8 +119,6 @@ func (v *timetableView) reveal(visible int) {
 	v.offset = max(0, min(v.offset, v.total-visible))
 }
 
-// nearest returns the card with the smallest rank triple, keeping the earlier
-// card on ties.
 func (v *timetableView) nearest(rank func(timetableBlock) (first, second, distance int, ok bool)) int {
 	best, bestFirst, bestSecond, bestDistance := -1, 0, 0, 0
 	for i, index := range v.cards {
@@ -142,7 +139,6 @@ func (v *timetableView) move(key uint16) {
 	if key == windows.VK_UP || key == windows.VK_DOWN {
 		if best := v.nearest(func(block timetableBlock) (int, int, int, bool) {
 			group, distance := block.group-current.group, block.y-current.y
-			// lanes hold the lesson (0) and its event (1) card; only the flag matters.
 			lane := min(1, max(block.lane-current.lane, current.lane-block.lane))
 			direction := key == windows.VK_UP && (group < 0 || group == 0 && distance < 0) ||
 				key == windows.VK_DOWN && (group > 0 || group == 0 && distance > 0)

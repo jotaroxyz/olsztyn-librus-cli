@@ -25,8 +25,6 @@ type homeWorkEvent struct {
 	TimeFrom string
 }
 
-// retainEvents keeps the events with a parseable date accepted by keep and
-// reports whether any retained event names a category.
 func retainEvents(events []homeWorkEvent, keep func(homeWorkEvent) bool) ([]homeWorkEvent, bool) {
 	retained := events[:0]
 	needCategories := false
@@ -40,7 +38,6 @@ func retainEvents(events []homeWorkEvent, keep func(homeWorkEvent) bool) ([]home
 	return retained, needCategories
 }
 
-// matches known headings, not the meaning of arbitrary text.
 var examHeading = regexp.MustCompile(`(?i)^(?:sprawdzian|kartk[óo]wka|kr[óo]tka \(kartk[óo]wka\)|praca klasowa|test|(?:pr[óo]bny )?egzamin)(?:[^\p{L}\p{M}\p{N}\p{Pc}]|$)`)
 
 func hasExamHeading(s string) bool {
@@ -52,13 +49,10 @@ type homeWorkCategory struct {
 	Name string
 }
 
-// homeWorks fetches the HomeWorks list (T is the entry shape) — one helper
-// for Exams and schedule enrichment.
 func homeWorks[T any](c *Client, ctx context.Context) ([]T, error) {
 	return apiList[T](c, ctx, "HomeWorks", "HomeWorks")
 }
 
-// homeWorkCategoryNames fetches HomeWorks/Categories and resolves names.
 func homeWorkCategoryNames(ctx context.Context, c *Client) (map[FlexID]string, error) {
 	categories, err := apiList[homeWorkCategory](c, ctx, "HomeWorks/Categories", "Categories")
 	if err != nil {
@@ -73,7 +67,6 @@ func homeWorkCategoryNames(ctx context.Context, c *Client) (map[FlexID]string, e
 	return names, nil
 }
 
-// Exams uses the calendar date in day’s location, not the current time of day.
 func (c *Client) Exams(ctx context.Context, day time.Time) ([]Exam, error) {
 	events, err := homeWorks[homeWorkEvent](c, ctx)
 	if err != nil {

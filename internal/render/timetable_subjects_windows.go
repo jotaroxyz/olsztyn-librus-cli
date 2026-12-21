@@ -15,22 +15,15 @@ import (
 	"librus/internal/librus"
 )
 
-// isSubstitutionCandidate reports whether lesson can pair as a substitution
-// against the canceled original in the same slot position.
 func isSubstitutionCandidate(lesson librus.PlanLesson) bool {
 	return !lesson.IsCanceled && lesson.IsSubstitutionClass && lesson.LessonNo != "" && lesson.HourFrom != "" &&
 		lesson.HourTo != "" && schoolText(lesson.Subject) != ""
 }
 
-// isOriginalCandidate reports whether lesson can be the canceled original a
-// substitution pairs against.
 func isOriginalCandidate(lesson librus.PlanLesson) bool {
 	return lesson.IsCanceled && !lesson.IsSubstitutionClass && schoolText(lesson.Subject) != ""
 }
 
-// uniqueOriginalFor returns the index of the sole original candidate sharing
-// lesson's slot, or -1 when there is none, more than one, or any competing
-// same-slot lesson disqualifies the pairing.
 func uniqueOriginalFor(slot []librus.PlanLesson, i int) int {
 	lesson := slot[i]
 	original := -1
@@ -39,7 +32,6 @@ func uniqueOriginalFor(slot []librus.PlanLesson, i int) int {
 			(other.HourFrom != lesson.HourFrom || other.HourTo != lesson.HourTo) {
 			continue
 		}
-		// numbers and times match on their raw strings, as before extraction.
 		if original != -1 || other.LessonNo != lesson.LessonNo || other.HourFrom != lesson.HourFrom ||
 			other.HourTo != lesson.HourTo || !isOriginalCandidate(other) {
 			return -1
@@ -94,8 +86,6 @@ func timetableSubjectText(subject string) string {
 	return "Nieznany przedmiot"
 }
 
-// expandCollidingLabels widens colliding abbreviations in place: suffix
-// words first, then the first word. reports whether any label changed.
 func expandCollidingLabels(labels map[string]string, lengths map[string][]int, wordsBySubject map[string][][]rune, first bool) bool {
 	groups := make(map[string][]string)
 	for subject, label := range labels {
@@ -112,13 +102,8 @@ func expandCollidingLabels(labels map[string]string, lengths map[string][]int, w
 	return progressed
 }
 
-// assignCollisionSuffixes makes labels unique deterministically: in collated
-// subject order, later subjects sharing a label get a numeric suffix.
 func assignCollisionSuffixes(labels map[string]string, unique map[string]struct{}) {
 	used := make(map[string]string, len(labels))
-	// user-visible label claim order: collated, so suffixes go to later
-	// subjects in reading order; byte tiebreak keeps collation-equal
-	// subjects deterministic.
 	all := slices.SortedFunc(maps.Keys(unique), func(a, b string) int {
 		if c := librus.ComparePL(a, b); c != 0 {
 			return c
@@ -162,7 +147,6 @@ func timetableSubjectLabels(subjects []string) map[string]string {
 		}
 		long = append(long, subject)
 	}
-	// byte order: internal deterministic iteration only, not user-visible (see assignCollisionSuffixes for visible order)
 	slices.Sort(long)
 	for {
 		for _, subject := range long {
@@ -187,8 +171,6 @@ func timetableAbbreviation(words [][]rune, lengths []int) string {
 	return string(label)
 }
 
-// timetableExpand widens one rune of every suffix word, or of the first word
-// only, and reports whether any abbreviation grew.
 func timetableExpand(words [][]rune, lengths []int, first bool) bool {
 	start, end := 1, len(words)
 	if first {
@@ -209,7 +191,6 @@ func timetableSubjectColors(subjects []string) map[string]timetableColor {
 	for _, subject := range subjects {
 		colors[timetableSubjectText(subject)] = timetableColor{}
 	}
-	// byte order: internal deterministic color assignment only, not user-visible order
 	unique := slices.Sorted(maps.Keys(colors))
 	used := make(map[uint32]bool, len(unique))
 	for _, subject := range unique {

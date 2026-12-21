@@ -36,7 +36,6 @@ type planEntry struct {
 	Classroom           struct{ Name, Symbol string }
 }
 
-// Schedule projects the supplied local date or its Monday–Sunday week.
 func (c *Client) Schedule(ctx context.Context, day time.Time, oneDay bool) ([]PlanDay, error) {
 	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, day.Location())
 	first, count := day.AddDate(0, 0, -((int(day.Weekday())+6)%7)), 7
@@ -46,7 +45,6 @@ func (c *Client) Schedule(ctx context.Context, day time.Time, oneDay bool) ([]Pl
 	return c.scheduleDays(ctx, first, count)
 }
 
-// ScheduleRange projects one to five inclusive local calendar dates.
 func (c *Client) ScheduleRange(ctx context.Context, first, last time.Time) ([]PlanDay, error) {
 	loc := first.Location()
 	first = time.Date(first.Year(), first.Month(), first.Day(), 0, 0, 0, 0, loc)
@@ -73,7 +71,6 @@ func (c *Client) scheduleDays(ctx context.Context, first time.Time, count int) (
 		offset := (int(day.Weekday()) + 6) % 7
 		monday := day.AddDate(0, 0, -offset)
 		end := min(len(days), start+7-offset)
-		// the attendance decoder flattens slots; decode only the displayed dates here.
 		chunk, err := getAPI(c, ctx, timetablesPath+monday.Format(dateLayout), func(body []byte) ([][][]*planEntry, error) {
 			daysByKey, err := decodeTimetableDays(body)
 			if err != nil {

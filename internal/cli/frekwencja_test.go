@@ -119,7 +119,7 @@ func TestFrekwencjaCalendarScope(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			args := []string{"frekwencja"}
 			var requests []attendanceGET
-			percent := "87,5%" // includes the absence without a parseable date
+			percent := "87,5%"
 			if tc.flag != "" {
 				args = append(args, tc.flag, tc.value)
 			}

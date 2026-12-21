@@ -335,7 +335,6 @@ func TestGradesSubjectCenteringWhileScrolling(t *testing.T) {
 	if view.subjects[0].end != 40 || view.subjects[1].y != 40 || view.subjects[1].end != 44 || view.total != 44 {
 		t.Fatalf("subject bounds: %#v total=%d", view.subjects, view.total)
 	}
-	// ten tile rows occupy lines 1–39; the label follows their visible intersection.
 	for _, tt := range []struct{ selected, offset, labelY int }{
 		{0, 0, 10}, {18, 24, 10}, {24, 32, 8},
 	} {

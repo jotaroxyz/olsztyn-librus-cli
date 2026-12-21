@@ -7,7 +7,6 @@ import (
 	"librus/internal/librus"
 )
 
-// agenda writes a titled item list; an empty list still prints "Brak wpisów".
 func agenda[T any](w io.Writer, title string, items []T, list func(*strings.Builder, T)) error {
 	var b strings.Builder
 	b.WriteString(title)

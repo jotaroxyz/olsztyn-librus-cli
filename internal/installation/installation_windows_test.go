@@ -173,8 +173,6 @@ func TestHasPathConflictIncludesEffectivePath(t *testing.T) {
 	}
 }
 
-// hasPathConflict is a test-only wrapper: it reads the stored PATH from
-// store and reports a conflict against the stored value alone.
 func hasPathConflict(store pathStore, legacyDir, currentDir string) (bool, error) {
 	value, err := store.read()
 	if err != nil {

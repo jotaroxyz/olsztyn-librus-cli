@@ -17,8 +17,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Run checks GitHub without the cache. It returns an empty URL if no update
-// is available, or the installer URL even if download or handoff fails.
 func Run(ctx context.Context, current string) (string, error) {
 	return run(ctx, current, func(ctx context.Context, url string) error {
 		return install(ctx, url, launchInstaller)

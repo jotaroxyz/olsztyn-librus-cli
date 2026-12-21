@@ -110,7 +110,6 @@ func TestRenderColor(t *testing.T) {
 }
 
 func TestRenderEmpty(t *testing.T) {
-	// Collect sets the total name, so an empty report still has that label.
 	text := renderString(t, &librus.Report{Total: librus.Row{Name: "Ogółem"}}, false)
 	for _, want := range []string{
 		"Brak wpisów",

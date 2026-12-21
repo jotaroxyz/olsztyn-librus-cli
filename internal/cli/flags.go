@@ -9,15 +9,12 @@ import (
 	"io"
 )
 
-// commandFlags returns a FlagSet that reports errors through parseFlags.
 func commandFlags(name string) *flag.FlagSet {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	return flags
 }
 
-// parseFlags handles --help and usage errors for one command. done reports
-// that the caller should return code.
 func parseFlags(flags *flag.FlagSet, args []string, usage func(io.Writer), out, errOut io.Writer) (done bool, code int) {
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {

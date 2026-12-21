@@ -1,7 +1,5 @@
 name: Push
 
-# Optional Discord ping: secret DISCORD_COMMIT_HOOK.
-
 on:
   push:
     branches: ['**']

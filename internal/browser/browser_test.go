@@ -28,7 +28,6 @@ func TestEdgePathIgnoresMissingOverride(t *testing.T) {
 
 	got, err := edgePath()
 	if err != nil {
-		// No Edge in a stripped-down test environment is acceptable.
 		return
 	}
 	if !isFile(got) {

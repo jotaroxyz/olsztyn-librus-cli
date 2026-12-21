@@ -13,51 +13,36 @@ import (
 )
 
 var (
-	// ErrNoSession means there is no usable saved session.
-	ErrNoSession = errors.New("brak zapisanej sesji")
-	// ErrSessionCorrupt means the saved session cannot be decrypted or decoded.
+	ErrNoSession      = errors.New("brak zapisanej sesji")
 	ErrSessionCorrupt = errors.New("nieprawidłowy plik sesji")
-	// ErrSessionVersion means the saved session has an unsupported version.
 	ErrSessionVersion = errors.New("nieobsługiwany format sesji")
 )
 
-// StateVersion is the version of the State format written by this build.
 const StateVersion = 1
 
-// FileName is the on-disk session file name. single source of truth:
-// build.ps1 parses it and passes it to Inno as /DSessionFileName;
-// installer/librus.iss must not default it.
 const FileName = "session.dat"
 
 const (
-	// LegacyDirName is the Playwright-era storage directory under BaseDir.
-	LegacyDirName = "frekwencja"
-	// LegacyFileName is the Playwright-era storage file name.
+	LegacyDirName  = "frekwencja"
 	LegacyFileName = "session.json"
 )
 
-// PathIn returns the session file path inside dir.
 func PathIn(dir string) string {
 	return filepath.Join(dir, FileName)
 }
 
-// CurrentPath returns the session file path in the app data directory.
 func CurrentPath() string {
 	return appdata.File(FileName)
 }
 
-// LegacyPathIn returns the legacy storage path under baseDir.
 func LegacyPathIn(baseDir string) string {
 	return filepath.Join(baseDir, LegacyDirName, LegacyFileName)
 }
 
-// LegacyPath returns the legacy storage path under the per-user base directory.
 func LegacyPath() string {
 	return LegacyPathIn(appdata.BaseDir())
 }
 
-// MigrateFile moves the session file from fromDir to toDir, preserving an
-// existing regular destination file. used when the install directory moves.
 func MigrateFile(fromDir, toDir string) error {
 	oldPath := PathIn(fromDir)
 	newPath := PathIn(toDir)
@@ -100,13 +85,10 @@ type State struct {
 	Credentials *Credentials `json:"credentials,omitempty"`
 }
 
-// NewState returns a State with the current version.
 func NewState(userAgent string, cookies []Cookie) *State {
 	return &State{Version: StateVersion, UserAgent: userAgent, Cookies: cookies}
 }
 
-// Usable reports whether the state carries at least one complete cookie.
-// a nil state is not usable.
 func (s *State) Usable() bool {
 	if s == nil {
 		return false
@@ -131,9 +113,6 @@ func DefaultStore() *Store {
 	}
 }
 
-// Load returns the saved session. A missing new file falls back to the legacy
-// Playwright storage_state, which is migrated and then removed. A corrupt new
-// file is an error and is left untouched.
 func (s *Store) Load() (*State, error) {
 	data, err := os.ReadFile(s.Path)
 	if err == nil {
@@ -173,7 +152,6 @@ func (s *Store) Load() (*State, error) {
 	return state, nil
 }
 
-// Save writes the encrypted session atomically.
 func (s *Store) Save(state *State) error {
 	plain, err := json.Marshal(state)
 	if err != nil {
@@ -209,7 +187,6 @@ func (s *Store) Save(state *State) error {
 	return nil
 }
 
-// Delete removes both the current and legacy session files.
 func (s *Store) Delete() error {
 	var errs []error
 	for _, p := range []string{s.Path, s.LegacyPath} {

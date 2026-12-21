@@ -16,8 +16,6 @@ import (
 	"librus/internal/librus"
 )
 
-// timetableLines is the single-lesson entry point the layout uses; it stays
-// here because only these tests exercise it directly.
 func timetableLines(lesson librus.PlanLesson, width int) []timetableLine {
 	return timetableLinesForSubject(timetableDisplayLesson{lesson: lesson}, width, timetableSubjectLabels([]string{lesson.Subject}), false)
 }
@@ -269,7 +267,6 @@ func TestTimetablePopupFullSanitizedPairFacts(t *testing.T) {
 		LessonNo: "\x1b3", Subject: "Matematyka\n stosowana\t zawodowa 😀", HourFrom: "\x0008:00", HourTo: " 08:45\t",
 		Room: " A\n12\x7f", Teacher: "\x1bAnna\n Żółć 😀", IsCanceled: true,
 	}
-	// pairing uses raw slot identity, while every displayed value is sanitized.
 	next := old
 	next.Subject, next.Room, next.Teacher = "Fizyka\n doświadczalna zawodowa 😀", "B\t24", "Jan\x00 Kowalski"
 	next.IsCanceled, next.IsSubstitutionClass = false, true
@@ -472,7 +469,6 @@ func TestTimetableEventFocusAndOpaquePopupComposeWithRGB(t *testing.T) {
 			if overlaps == 0 || outside == 0 {
 				t.Fatal("fixture must exercise overlays both inside and outside popup")
 			}
-			// production blits this rectangle last, without repainting RGB outside it.
 			for y := int(rect.Top); y <= int(rect.Bottom); y++ {
 				start, end := y*frame.width+int(rect.Left), y*frame.width+int(rect.Right)+1
 				copy(composed.cells[start:end], frame.cells[start:end])

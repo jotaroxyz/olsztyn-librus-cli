@@ -17,7 +17,6 @@ const (
 	red    = "\x1b[31m"
 )
 
-// percent shade thresholds, in tenths of a percent (see shadeFor).
 const (
 	rowShadeYellow   = 550
 	rowShadeGreen    = 750
@@ -25,7 +24,6 @@ const (
 	totalShadeGreen  = 900
 )
 
-// SessionExpired is the canonical expired-session sentence.
 const SessionExpired = "Sesja wygasła. Uruchom: librus login."
 
 const footer = "Wynik na podstawie wpisów API, nie oficjalnych statystyk szkoły. Brak wpisu nie jest liczony jako obecność."
@@ -111,7 +109,6 @@ func Attendance(w io.Writer, report *librus.Report, title string, color bool) er
 	return err
 }
 
-// plural picks the Polish form of a noun for n: one, few (2-4), many.
 func plural(n int, one, few, many string) string {
 	if n < 0 {
 		n = -n
@@ -127,12 +124,10 @@ func plural(n int, one, few, many string) string {
 	return many
 }
 
-// count formats n with the matching noun form.
 func count(n int, one, few, many string) string {
 	return fmt.Sprintf("%d %s", n, plural(n, one, few, many))
 }
 
-// warningText renders a warning in Polish.
 func warningText(w librus.Warning) string {
 	switch w.Kind {
 	case librus.WarnSubjectCatalog:
@@ -151,7 +146,6 @@ func warningText(w librus.Warning) string {
 	return ""
 }
 
-// shadeFor picks the shade for a percent cell, or "" when unscored.
 func shadeFor(row librus.Row, yellowFrom, greenFrom int) string {
 	tenths, ok := librus.PercentTenths(row)
 	if !ok {

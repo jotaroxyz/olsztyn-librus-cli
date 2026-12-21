@@ -1,4 +1,3 @@
-// Package update checks GitHub for newer releases and stages explicit updates.
 package update
 
 import (
@@ -18,7 +17,6 @@ import (
 )
 
 const (
-	// CacheFile is the update-check cache name next to the session file.
 	CacheFile = "update.json"
 
 	repoSlug     = "jotaroxyz/olsztyn-librus-cli"
@@ -30,12 +28,6 @@ const (
 
 var errInvalidRelease = errors.New("github: nieprawidłowe dane wydania")
 
-// seams is the package's only mutable test seam. production reads the
-// defaults; tests replace fields via swapSeams (seams_test.go) and
-// restore them on cleanup. kept as package globals, not deps-style
-// injection, because cli already injects Run/Notify through main and
-// no production caller needs to override these. immutable vars
-// (errInvalidRelease, releaseTagPattern) are not seams.
 type seamSet struct {
 	latestURL      string
 	httpClient     *http.Client
@@ -55,7 +47,6 @@ type cache struct {
 	Latest    string    `json:"latest"`
 }
 
-// DefaultCachePath returns the per-user update cache, or "" when unknown.
 func DefaultCachePath() string {
 	if appdata.BaseDir() == "" {
 		return ""
@@ -63,7 +54,6 @@ func DefaultCachePath() string {
 	return appdata.File(CacheFile)
 }
 
-// RemoveCache deletes the cached update check.
 func RemoveCache() error {
 	path := DefaultCachePath()
 	if path == "" {
@@ -75,7 +65,6 @@ func RemoveCache() error {
 	return nil
 }
 
-// Notify writes a single line to w when a newer release than current exists.
 func Notify(ctx context.Context, current string, w io.Writer, cachePath string) {
 	c, ok := readCache(cachePath)
 	if !ok || seams.now().Sub(c.CheckedAt) >= cacheTTL {
@@ -130,8 +119,6 @@ func fetchReleaseTag(ctx context.Context, strict bool) (string, error) {
 	return release.TagName, nil
 }
 
-// IsNewer reports whether latest is a higher version than current. Unparseable
-// versions are never newer.
 func IsNewer(current, latest string) bool {
 	cur, ok := parseVersion(current)
 	if !ok {
@@ -149,7 +136,6 @@ func IsNewer(current, latest string) bool {
 	return false
 }
 
-// parseVersion accepts an optional leading v and ignores -pre/+build suffixes.
 func parseVersion(v string) ([3]int, bool) {
 	var out [3]int
 	v = strings.TrimPrefix(strings.TrimSpace(v), "v")

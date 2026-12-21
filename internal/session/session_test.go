@@ -26,7 +26,6 @@ func TestDefaultStorePaths(t *testing.T) {
 	if want := PathIn(appdata.Dir()); store.Path != want {
 		t.Fatalf("Path = %q, want %q", store.Path, want)
 	}
-	// literal pin: the on-disk name must not drift silently
 	if FileName != "session.dat" {
 		t.Fatalf("FileName = %q, want %q", FileName, "session.dat")
 	}
@@ -67,7 +66,6 @@ func TestMigrateFile(t *testing.T) {
 	if got, _ := os.ReadFile(newPath); string(got) != "new" {
 		t.Fatalf("new session changed: %q", got)
 	}
-	// destination directory rejected
 	if err := os.Remove(newPath); err != nil {
 		t.Fatal(err)
 	}

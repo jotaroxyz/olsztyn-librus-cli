@@ -59,10 +59,6 @@ func runLogin(cmd commandDescriptor, ctx context.Context, deps Deps, args []stri
 	return 0
 }
 
-// confirm writes prompt to promptTo and reports whether one line read from
-// input is in accepted. prompts keep their historical streams: login asks on
-// errOut, uninstall on out. a nil ctx reads synchronously; a non-nil ctx stops
-// waiting on cancellation and leaves the blocked read behind.
 func confirm(ctx context.Context, input io.Reader, promptTo io.Writer, prompt string, accepted ...string) bool {
 	fmt.Fprint(promptTo, prompt)
 	if ctx == nil {
@@ -229,14 +225,12 @@ func runUninstall(cmd commandDescriptor, ctx context.Context, deps Deps, args []
 	return 0
 }
 
-// filter narrows the attendance records; zero values mean no filter.
 type filter struct {
 	month    time.Month
 	semester int
 	scope    string
 }
 
-// colorEnabled reports whether w is a terminal that should get ANSI colours.
 func colorEnabled(w io.Writer) bool {
 	file, ok := w.(*os.File)
 	return ok && render.ColorEnabled(file)

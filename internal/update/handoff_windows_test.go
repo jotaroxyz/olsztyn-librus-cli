@@ -16,8 +16,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// handoffFixtureEnv marks a copy of this executable as the fake installer or
-// the parent it waits for. TestMain checks it before running any test.
 const handoffFixtureEnv = "LIBRUS_UPDATE_TEST_FIXTURE"
 
 type handoffFixture struct {
@@ -25,9 +23,6 @@ type handoffFixture struct {
 	Args []string
 }
 
-// TestMain lets a copy of this executable act as a harmless installer: it
-// reports its arguments into the parent of its staging directory and exits once
-// that directory holds "release".
 func TestMain(m *testing.M) {
 	if os.Getenv(handoffFixtureEnv) == "" {
 		os.Exit(m.Run())
@@ -85,8 +80,6 @@ func TestInstallerCommandExecutes(t *testing.T) {
 		{name: "parent already gone", parentAlreadyGone: true},
 	} {
 		t.Run(run.name, func(t *testing.T) {
-			// A handoff is dominated by the time Windows PowerShell needs to
-			// start and finish, so the two runs share that wait.
 			t.Parallel()
 			root := t.TempDir()
 			dir := filepath.Join(root, "Zażółć ' $x; & [abc]")
@@ -118,8 +111,6 @@ func TestInstallerCommandExecutes(t *testing.T) {
 			helper := installerCommand(systemDir, setup, dir, parent.Process.Pid)
 			helperDone := startHandoffTestProcess(t, helper, systemDir)
 			if !run.parentAlreadyGone {
-				// Longer than the ~0.6 s a helper that ignores its parent needs
-				// to reach Start-Process, so an early installer is caught.
 				select {
 				case <-helperDone:
 					t.Fatalf("helper exited while parent alive: %v", helper.ProcessState)

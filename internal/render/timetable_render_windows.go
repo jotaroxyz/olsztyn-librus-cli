@@ -193,7 +193,6 @@ func timetableWrap(text string, width, strike int) []timetableLine {
 			end--
 		}
 		if end == 0 {
-			// Keep the surrogate pair together; width 1 must still advance.
 			end = min(width+1, len(chars))
 		}
 		for i := min(end, len(chars)-1); i > 0; i-- {

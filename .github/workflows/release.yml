@@ -1,10 +1,5 @@
 name: Release
 
-# RELEASE_TOKEN must be a PAT owned by jotaroxyz with Contents: Read and write.
-# Using github.token would author releases as github-actions[bot].
-# Optional Discord ping: secrets DISCORD_RELEASE_HOOK and DISCORD_ROLE_ID.
-# The role must allow anyone to @mention it, otherwise Discord drops the ping.
-
 on:
   push:
     branches: [main]
@@ -71,7 +66,6 @@ jobs:
             Write-Host "Release $tag does not exist; it will be created."
             Add-Content -Path $env:GITHUB_OUTPUT -Value "release=true"
           }
-          # gh release view exits 1 when the release is absent; that is expected.
           exit 0
 
       - name: Install Inno Setup

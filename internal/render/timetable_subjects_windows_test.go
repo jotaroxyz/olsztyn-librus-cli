@@ -32,8 +32,6 @@ func TestTimetableSubjectLabelsAndColors(t *testing.T) {
 		t.Fatalf("long label collided with short subject: %q", got)
 	}
 
-	// distinct full names can still have the same initials after every useful
-	// suffix is exhausted; the fallback must terminate and make them unique.
 	ambiguous := []string{"ABCDEFGHIJKLMNOP q r", "ABCDEFGHIJKLMNOP qr"}
 	fallback := timetableSubjectLabels(ambiguous)
 	if fallback[ambiguous[0]] == fallback[ambiguous[1]] {

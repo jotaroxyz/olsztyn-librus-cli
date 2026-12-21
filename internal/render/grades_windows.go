@@ -18,7 +18,6 @@ import (
 	"librus/internal/librus"
 )
 
-// GradesView leaves the plain Grades contract intact and restores the caller's console.
 func GradesView(ctx context.Context, in io.Reader, out io.Writer, rows []librus.GradeRow, averages []librus.SubjectAverage, averagesAvailable bool, loadDetails func(context.Context, librus.FlexID) (librus.GradeDetails, error)) (err error) {
 	if !Interactive(in, out) {
 		return Grades(out, rows)
@@ -169,7 +168,6 @@ func (v *gradesView) layout(width int) {
 				y: v.total + 1 + j/gradeColumns*4, width: 6,
 			})
 		}
-		// A tile row occupies four lines: three of borders and one of gap.
 		subject.end = v.total + 4*max(1, (len(subject.grades)+gradeColumns-1)/gradeColumns)
 		v.total = subject.end
 	}
@@ -201,7 +199,6 @@ func (v *gradesView) move(key uint16, visible int) {
 		if i == v.selected {
 			continue
 		}
-		// along is the signed distance in the key's direction, across the other axis.
 		along, across := box.x+box.width/2-cx, box.y+1-cy
 		if key == windows.VK_UP || key == windows.VK_DOWN {
 			along, across = across, along
@@ -270,7 +267,6 @@ func (v *gradesView) details(width int) []string {
 				end--
 			}
 			if end == 0 {
-				// Keep the surrogate pair together; width 1 must still advance.
 				end = min(width+1, len(chars))
 			}
 			lines = append(lines, string(utf16.Decode(chars[:end])))
@@ -338,8 +334,6 @@ func gradeCellColor(value string) uint16 {
 	}
 }
 
-// selectedTileEdges are the three lines of a selected grade tile; the middle
-// line only draws its side borders around the grade.
 var selectedTileEdges = [3]string{"┌────┐", "", "└────┘"}
 
 func (v *gradesView) draw(width, height int) consoleFrame {

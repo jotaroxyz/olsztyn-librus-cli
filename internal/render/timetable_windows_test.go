@@ -245,7 +245,7 @@ func TestTimetableViewAsyncWindowNavigation(t *testing.T) {
 		view.selected != 0 || view.offset != 0 || view.detail || view.detailOffset != 0 || view.colors != nil {
 		t.Fatalf("successful load did not reset view state: %#v", view)
 	}
-	frame := view.draw(100, 24) // same terminal size must relayout and recolor.
+	frame := view.draw(100, 24)
 	if len(view.blocks) == 0 || view.blocks[0].subject != "Nowy przedmiot" || view.colors["Nowy przedmiot"].bg == 0 {
 		t.Fatalf("replacement was not laid out at same size: %#v", view.blocks)
 	}

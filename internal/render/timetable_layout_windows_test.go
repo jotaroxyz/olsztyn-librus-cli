@@ -90,7 +90,6 @@ func TestTimetableViewWeekdaysWeekendAndTomorrow(t *testing.T) {
 		t.Fatal("left was not inert")
 	}
 
-	// --tomorrow keeps an exact weekend day instead of applying the weekly filter.
 	one := &timetableView{days: days[5:6]}
 	text = timetableFrameText(one.draw(40, 20))
 	if len(one.page()) != 1 || !strings.Contains(text, "Sobota") || !strings.Contains(text, "Sobotnia fizyka") {
@@ -121,7 +120,6 @@ func TestTimetableViewScrollingResizeAndInput(t *testing.T) {
 			t.Fatalf("key=%d offset=%d; want %d", tt.key, view.offset, tt.want)
 		}
 	}
-	// every wrapped line is reachable, including the last lesson, with borders pinned.
 	var seen strings.Builder
 	for offset := 0; offset <= view.total-8; offset++ {
 		view.offset = offset
