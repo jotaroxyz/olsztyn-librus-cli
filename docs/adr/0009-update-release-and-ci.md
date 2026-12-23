@@ -36,6 +36,14 @@ PowerShell exit-code constraints that are not obvious from local code.
   regression is caught.
 - `push.yml` Discord notifications are opt-in via the `DISCORD_COMMIT_HOOK`
   repository secret; without it the job exits successfully and skips posting.
+- `push.yml` reads pushed commits from the paginated compare API instead of the
+  push event's `commits` array, which GitHub caps at 20. it falls back to the
+  event payload when the compare request fails or `before` is the zero SHA.
+  commit lines are split across embeds because a Discord embed description is
+  capped at 4096 characters; each message is posted separately and the title
+  gets a part suffix when there is more than one.
+- the notify job grants `contents: read` to use `GITHUB_TOKEN` for the compare
+  call while the workflow default stays empty.
 - `release.yml` requires `RELEASE_TOKEN`, a PAT owned by `jotaroxyz` with
   `Contents: Read and write`. `github.token` is deliberately not used because
   releases would be authored as `github-actions[bot]` instead of the project
