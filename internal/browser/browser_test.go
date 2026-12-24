@@ -7,6 +7,10 @@ import (
 	"testing"
 )
 
+func edgePath() (string, error) {
+	return browserPathWithDefault(defaultBrowserPath())
+}
+
 func TestEdgePathEnvOverride(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "msedge.exe")
 	if err := os.WriteFile(path, []byte("stub"), 0o600); err != nil {
