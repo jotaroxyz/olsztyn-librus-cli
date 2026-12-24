@@ -35,8 +35,8 @@ func CurrentPath() string {
 	return appdata.File(FileName)
 }
 
-func LegacyPathIn(baseDir string) string {
-	return filepath.Join(baseDir, LegacyDirName, LegacyFileName)
+func LegacyPathIn(dir string) string {
+	return filepath.Join(dir, LegacyDirName, LegacyFileName)
 }
 
 func LegacyPath() string {
@@ -44,8 +44,7 @@ func LegacyPath() string {
 }
 
 func MigrateFile(fromDir, toDir string) error {
-	oldPath := PathIn(fromDir)
-	newPath := PathIn(toDir)
+	oldPath, newPath := PathIn(fromDir), PathIn(toDir)
 	if info, err := os.Stat(newPath); err == nil {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("docelowa sesja nie jest zwykłym plikiem")

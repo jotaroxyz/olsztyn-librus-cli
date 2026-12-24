@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/sys/windows/registry"
@@ -18,6 +19,11 @@ import (
 
 const environmentKey = `Environment`
 
+var (
+	errUnsafeInstallationPath = errors.New("niebezpieczna ścieżka instalacji")
+	errRunningLegacyInstall   = errors.New("program działa ze starej instalacji")
+)
+
 type pathStore interface {
 	read() (string, error)
 	write(string) error
@@ -26,21 +32,21 @@ type pathStore interface {
 
 type registryPathStore struct{}
 
+func ignoreMissing(err error) error {
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 func (registryPathStore) read() (string, error) {
 	key, err := registry.OpenKey(registry.CURRENT_USER, environmentKey, registry.QUERY_VALUE)
-	if errors.Is(err, registry.ErrNotExist) {
-		return "", nil
-	}
 	if err != nil {
-		return "", err
+		return "", ignoreMissing(err)
 	}
 	defer key.Close()
-
 	value, _, err := key.GetStringValue("Path")
-	if errors.Is(err, registry.ErrNotExist) {
-		return "", nil
-	}
-	return value, err
+	return value, ignoreMissing(err)
 }
 
 func (registryPathStore) write(value string) error {
@@ -54,17 +60,11 @@ func (registryPathStore) write(value string) error {
 
 func (registryPathStore) remove() error {
 	key, err := registry.OpenKey(registry.CURRENT_USER, environmentKey, registry.SET_VALUE)
-	if errors.Is(err, registry.ErrNotExist) {
-		return nil
-	}
 	if err != nil {
-		return err
+		return ignoreMissing(err)
 	}
 	defer key.Close()
-	if err := key.DeleteValue("Path"); err != nil && !errors.Is(err, registry.ErrNotExist) {
-		return err
-	}
-	return nil
+	return ignoreMissing(key.DeleteValue("Path"))
 }
 
 func HasLegacyPathConflict() (bool, error) {
@@ -109,46 +109,37 @@ func convert(ctx context.Context, store pathStore, legacyDir, currentDir, execut
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-
 	var errs []error
-	migrateErr := migrate(legacyDir, currentDir)
-	if migrateErr != nil {
-		errs = append(errs, fmt.Errorf("przenoszenie zapisanej sesji: %w", migrateErr))
+	fail := func(prefix string, err error) {
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", prefix, err))
+		}
 	}
+	migrateErr := migrate(legacyDir, currentDir)
+	fail("przenoszenie zapisanej sesji", migrateErr)
+	updated, removed := removePathEntry(value, legacyDir)
 	if err := ctx.Err(); err != nil {
 		return errors.Join(append(errs, err)...)
 	}
-	if updated, removed := removePathEntry(value, legacyDir); removed {
-		if err := ctx.Err(); err != nil {
-			return errors.Join(append(errs, err)...)
-		}
+	if removed {
 		if updated == "" {
 			err = store.remove()
 		} else {
 			err = store.write(updated)
 		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("usuwanie starego wpisu PATH: %w", err))
-		}
+		fail("usuwanie starego wpisu PATH", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return errors.Join(append(errs, err)...)
 	}
 	if migrateErr == nil {
-		if err := removeDir(legacyDir); err != nil {
-			errs = append(errs, fmt.Errorf("usuwanie starego katalogu: %w", err))
-		}
+		fail("usuwanie starego katalogu", removeDir(legacyDir))
 	}
 	if err := ctx.Err(); err != nil {
 		return errors.Join(append(errs, err)...)
 	}
 	return errors.Join(errs...)
 }
-
-var (
-	errUnsafeInstallationPath = errors.New("niebezpieczna ścieżka instalacji")
-	errRunningLegacyInstall   = errors.New("program działa ze starej instalacji")
-)
 
 func validateConversionPaths(legacyDir, currentDir, executable string) error {
 	if !filepath.IsAbs(legacyDir) || !filepath.IsAbs(currentDir) || executable != "" && !filepath.IsAbs(executable) {
@@ -178,16 +169,10 @@ func hasPathEntry(value, target string) bool {
 func removePathEntry(value, target string) (string, bool) {
 	target = normalizePathEntry(target)
 	entries := splitPathEntries(value)
-	filtered := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if !strings.EqualFold(normalizePathEntry(entry), target) {
-			filtered = append(filtered, entry)
-		}
-	}
-	if len(filtered) == len(entries) {
-		return value, false
-	}
-	return strings.Join(filtered, ";"), true
+	kept := slices.DeleteFunc(entries, func(entry string) bool {
+		return strings.EqualFold(normalizePathEntry(entry), target)
+	})
+	return strings.Join(kept, ";"), len(kept) != len(entries)
 }
 
 func splitPathEntries(value string) []string {

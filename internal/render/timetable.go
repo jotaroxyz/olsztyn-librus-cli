@@ -55,8 +55,7 @@ func Timetable(w io.Writer, days []librus.PlanDay) error {
 	if warning := timetableEventWarning(days); warning != "" {
 		fmt.Fprintf(&b, "\n%s\n", warning)
 	}
-	_, err := io.WriteString(w, b.String())
-	return err
+	return emit(w, b.String())
 }
 
 func timetableEventCategory(event librus.PlanEvent) string {
@@ -67,13 +66,7 @@ func timetableEventCategory(event librus.PlanEvent) string {
 }
 
 func timetableEventText(event librus.PlanEvent) string {
-	parts := []string{timetableEventCategory(event)}
-	for _, text := range []string{event.TimeFrom, event.Content} {
-		if text = schoolText(text); text != "" {
-			parts = append(parts, text)
-		}
-	}
-	return strings.Join(parts, " · ")
+	return joinParts(timetableEventCategory(event), schoolText(event.TimeFrom), schoolText(event.Content))
 }
 
 func timetableEventSubjects(days []librus.PlanDay) map[librus.FlexID]string {

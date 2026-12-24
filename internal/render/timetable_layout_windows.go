@@ -11,10 +11,11 @@ import (
 	"librus/internal/librus"
 )
 
-var timetableMinWidth = map[bool]int{true: 32, false: 80}
-
 func (v *timetableView) minWidth() int {
-	return timetableMinWidth[len(v.days) == 1]
+	if len(v.days) == 1 {
+		return 32
+	}
+	return 80
 }
 
 func (v *timetableView) page() []librus.PlanDay {

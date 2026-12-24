@@ -51,8 +51,7 @@ func postedCredentials(request *network.Request) *session.Credentials {
 			contentType, _ = value.(string)
 		}
 	}
-	mediaType, _, err := mime.ParseMediaType(contentType)
-	if err != nil || mediaType != "application/x-www-form-urlencoded" {
+	if mediaType, _, err := mime.ParseMediaType(contentType); err != nil || mediaType != "application/x-www-form-urlencoded" {
 		return nil
 	}
 	body := make([]byte, 0)

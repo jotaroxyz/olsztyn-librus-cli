@@ -27,15 +27,13 @@ const (
 
 const profilePrefix = "librus-login-"
 
-var (
-	errNoBrowser          = errors.New("nie znaleziono przeglądarki do logowania. Zainstaluj Microsoft Edge lub inną przeglądarkę opartą na Chromium (np. Chrome) i spróbuj ponownie.")
-	errUnsupportedBrowser = errors.New("domyślna przeglądarka nie obsługuje automatycznego logowania. Ustaw jako domyślną przeglądarkę opartą na Chromium i spróbuj ponownie.")
-	errStoredCredentials  = errors.New("zapisane dane logowania nie przywróciły dostępu; uruchom librus login")
-)
+var errNoBrowser = errors.New("nie znaleziono przeglądarki do logowania. Zainstaluj Microsoft Edge lub inną przeglądarkę opartą na Chromium (np. Chrome) i spróbuj ponownie.")
 
-func Login(ctx context.Context) (*session.State, error) {
-	return login(ctx, nil)
-}
+var errUnsupportedBrowser = errors.New("domyślna przeglądarka nie obsługuje automatycznego logowania. Ustaw jako domyślną przeglądarkę opartą na Chromium i spróbuj ponownie.")
+
+var errStoredCredentials = errors.New("zapisane dane logowania nie przywróciły dostępu; uruchom librus login")
+
+func Login(ctx context.Context) (*session.State, error) { return login(ctx, nil) }
 
 func LoginWithCredentials(ctx context.Context, credentials *session.Credentials) (*session.State, error) {
 	if credentials == nil || credentials.Username == "" || credentials.Password == "" {
@@ -45,12 +43,18 @@ func LoginWithCredentials(ctx context.Context, credentials *session.Credentials)
 	return login(ctx, &copy)
 }
 
+func browserError(ctx context.Context, message string, err error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return fmt.Errorf("%s: %w", message, err)
+}
+
 func login(ctx context.Context, credentials *session.Credentials) (*session.State, error) {
 	browser, err := browserPathWithDefault(defaultBrowserPath())
 	if err != nil {
 		return nil, err
 	}
-
 	_ = CleanupProfiles()
 	profile, err := os.MkdirTemp("", profilePrefix+"*")
 	if err != nil {
@@ -60,7 +64,6 @@ func login(ctx context.Context, credentials *session.Credentials) (*session.Stat
 	if err := prepareProfile(profile); err != nil {
 		return nil, fmt.Errorf("nie można przygotować profilu przeglądarki: %w", err)
 	}
-
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.ExecPath(browser),
 		chromedp.Flag("headless", false),
@@ -75,10 +78,8 @@ func login(ctx context.Context, credentials *session.Credentials) (*session.Stat
 	defer cancelAlloc()
 	browserCtx, cancelBrowser := chromedp.NewContext(allocCtx)
 	defer cancelBrowser()
-
 	loginCtx, cancel := context.WithTimeout(browserCtx, loginTimeout)
 	defer cancel()
-
 	capture := &credentialCapture{manual: credentials == nil, expected: credentials}
 	chromedp.ListenTarget(loginCtx, capture.event)
 	if err := chromedp.Run(loginCtx,
@@ -95,23 +96,14 @@ func login(ctx context.Context, credentials *session.Credentials) (*session.Stat
 		chromedp.Navigate(librus.BaseURL+"/"),
 		page.BringToFront(),
 	); err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, fmt.Errorf("nie można otworzyć okna logowania: %w", err)
+		return nil, browserError(ctx, "nie można otworzyć okna logowania", err)
 	}
-
 	var userAgent string
 	if err := chromedp.Run(loginCtx, chromedp.Evaluate(`navigator.userAgent`, &userAgent)); err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, fmt.Errorf("nie można odczytać przeglądarki: %w", err)
+		return nil, browserError(ctx, "nie można odczytać przeglądarki", err)
 	}
-
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
-
 	var lastErr error
 	submitted := false
 	for {
@@ -126,7 +118,6 @@ func login(ctx context.Context, credentials *session.Credentials) (*session.Stat
 			return nil, errors.New(message)
 		case <-ticker.C:
 		}
-
 		if credentials != nil {
 			if _, failed := capture.result(); failed {
 				return nil, errStoredCredentials
@@ -145,7 +136,6 @@ func login(ctx context.Context, credentials *session.Credentials) (*session.Stat
 				submitted = result == 1
 			}
 		}
-
 		revision := capture.version()
 		cookies, err := readCookies(loginCtx)
 		if err != nil {
@@ -157,7 +147,6 @@ func login(ctx context.Context, credentials *session.Credentials) (*session.Stat
 			}
 			return nil, fmt.Errorf("okno przeglądarki zostało zamknięte przed zalogowaniem: %w", err)
 		}
-
 		state := session.NewState(userAgent, cookies)
 		if !state.Usable() {
 			continue
@@ -210,10 +199,9 @@ func readCookies(ctx context.Context) ([]session.Cookie, error) {
 	})); err != nil {
 		return nil, err
 	}
-
 	cookies := make([]session.Cookie, len(raw))
-	for index, cookie := range raw {
-		cookies[index] = session.Cookie{Name: cookie.Name, Value: cookie.Value, Domain: cookie.Domain}
+	for i, cookie := range raw {
+		cookies[i] = session.Cookie{Name: cookie.Name, Value: cookie.Value, Domain: cookie.Domain}
 	}
 	return cookies, nil
 }
@@ -222,11 +210,7 @@ func browserPathWithDefault(defaultPath string) (string, error) {
 	if path := os.Getenv("LIBRUS_EDGE_PATH"); path != "" && isFile(path) {
 		return path, nil
 	}
-	for _, root := range []string{
-		os.Getenv("ProgramFiles(x86)"),
-		os.Getenv("ProgramFiles"),
-		os.Getenv("LOCALAPPDATA"),
-	} {
+	for _, root := range []string{os.Getenv("ProgramFiles(x86)"), os.Getenv("ProgramFiles"), os.Getenv("LOCALAPPDATA")} {
 		if path := filepath.Join(root, "Microsoft", "Edge", "Application", "msedge.exe"); root != "" && isFile(path) {
 			return path, nil
 		}
@@ -234,39 +218,36 @@ func browserPathWithDefault(defaultPath string) (string, error) {
 	if path, err := exec.LookPath("msedge.exe"); err == nil {
 		return path, nil
 	}
-	if defaultPath != "" {
-		if !isCDPBrowser(defaultPath) {
-			return "", errUnsupportedBrowser
-		}
-		return defaultPath, nil
+	if defaultPath == "" {
+		return "", errNoBrowser
+	} else if !isCDPBrowser(defaultPath) {
+		return "", errUnsupportedBrowser
 	}
-	return "", errNoBrowser
+	return defaultPath, nil
 }
 
-func defaultBrowserPath() string {
-	key, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice`, registry.QUERY_VALUE)
+func registryString(root registry.Key, path, name string) string {
+	key, err := registry.OpenKey(root, path, registry.QUERY_VALUE)
 	if err != nil {
 		return ""
 	}
 	defer key.Close()
-	progID, _, err := key.GetStringValue("ProgId")
-	if err != nil || progID == "" {
-		return ""
-	}
-	commandKey, err := registry.OpenKey(registry.CLASSES_ROOT, progID+`\shell\open\command`, registry.QUERY_VALUE)
+	value, _, err := key.GetStringValue(name)
 	if err != nil {
 		return ""
 	}
-	defer commandKey.Close()
-	command, _, err := commandKey.GetStringValue("")
-	if err != nil {
-		return ""
-	}
-	if expanded, expandErr := registry.ExpandString(command); expandErr == nil {
-		command = expanded
-	}
-	if path := parseOpenCommand(command); isFile(path) {
-		return path
+	return value
+}
+
+func defaultBrowserPath() string {
+	if progID := registryString(registry.CURRENT_USER, `Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice`, "ProgId"); progID != "" {
+		command := registryString(registry.CLASSES_ROOT, progID+`\shell\open\command`, "")
+		if expanded, expandErr := registry.ExpandString(command); expandErr == nil {
+			command = expanded
+		}
+		if path := parseOpenCommand(command); isFile(path) {
+			return path
+		}
 	}
 	return ""
 }

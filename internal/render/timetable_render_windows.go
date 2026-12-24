@@ -254,8 +254,11 @@ func (v *timetableView) handle(event consoleInput, width, height int) (bool, boo
 		v.detailOffset = max(0, min(v.detailOffset, lines-visible))
 		return false, previous != v.detailOffset
 	}
-	if key == 'E' || key == 'W' {
-		return false, v.startLoad(timetableWeekDirection[key == 'E'])
+	if key == 'E' {
+		return false, v.startLoad(1)
+	}
+	if key == 'W' {
+		return false, v.startLoad(-1)
 	}
 	previous, selected := v.offset, v.selected
 	visible := height - 10
@@ -283,7 +286,6 @@ func (v *timetableView) handle(event consoleInput, width, height int) (bool, boo
 	return false, previous != v.offset || selected != v.selected
 }
 
-var timetableWeekDirection = map[bool]int{true: 1, false: -1}
 var timetableGridLeft = [2][3]string{{"┌", "├", "└"}, {"┬", "┼", "┴"}}
 var timetableGridRight = [2][3]string{{"┐", "┤", "┘"}, {"┬", "┼", "┴"}}
 

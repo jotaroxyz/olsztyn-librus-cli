@@ -45,55 +45,42 @@ var columns = []column{
 }
 
 func Attendance(w io.Writer, report *librus.Report, title string, color bool) error {
-	total := report.Total
-
 	var b strings.Builder
 	if title != "" {
 		fmt.Fprintf(&b, "Frekwencja — %s\n\n", title)
 	}
-	fmt.Fprintf(&b, "Frekwencja ogólna: %s\n", paint(librus.Percent(total), shadeFor(total, totalShadeYellow, totalShadeGreen), color))
+	fmt.Fprintf(&b, "Frekwencja ogólna: %s\n", paint(librus.Percent(report.Total), shadeFor(report.Total, totalShadeYellow, totalShadeGreen), color))
 	fmt.Fprintf(&b, "%s · %s · %s · %s · %s\n",
-		count(total.Present, "obecność", "obecności", "obecności"),
-		count(total.Late, "spóźnienie", "spóźnienia", "spóźnień"),
-		count(total.Excused, "nieobecność U", "nieobecności U", "nieobecności U"),
-		count(total.Absent, "nieobecność NU", "nieobecności NU", "nieobecności NU"),
-		count(total.Exempt, "zwolnienie", "zwolnienia", "zwolnień"))
+		count(report.Total.Present, "obecność", "obecności", "obecności"),
+		count(report.Total.Late, "spóźnienie", "spóźnienia", "spóźnień"),
+		count(report.Total.Excused, "nieobecność U", "nieobecności U", "nieobecności U"),
+		count(report.Total.Absent, "nieobecność NU", "nieobecności NU", "nieobecności NU"),
+		count(report.Total.Exempt, "zwolnienie", "zwolnienia", "zwolnień"))
+	summary := "Brak wpisów\n"
 	if report.FirstDate != "" {
-		fmt.Fprintf(&b, "%s – %s · %s\n", report.FirstDate, report.LastDate,
-			count(report.RawCount, "wpis", "wpisy", "wpisów"))
-	} else {
-		b.WriteString("Brak wpisów\n")
+		summary = fmt.Sprintf("%s – %s · %s\n",
+			report.FirstDate, report.LastDate, count(report.RawCount, "wpis", "wpisy", "wpisów"))
 	}
-	b.WriteString("\n")
-
-	header := line{cells: make([]string, len(columns))}
+	b.WriteString(summary + "\n")
+	header := make([]string, len(columns))
 	widths := make([]int, len(columns))
 	for i, column := range columns {
-		header.cells[i] = column.header
+		header[i] = column.header
 		widths[i] = utf8.RuneCountInString(column.header)
 	}
-	body := make([]line, 0, len(report.Rows)+1)
-	for _, row := range report.Rows {
-		body = append(body, line{cells: cells(row), shade: shadeFor(row, rowShadeYellow, rowShadeGreen)})
-	}
-	body = append(body, line{cells: cells(total), shade: shadeFor(total, totalShadeYellow, totalShadeGreen), bolded: true})
-	for _, l := range body {
-		for i, cell := range l.cells {
-			widths[i] = max(widths[i], utf8.RuneCountInString(cell))
+	all := append(append([]librus.Row{}, report.Rows...), report.Total)
+	for _, row := range all {
+		for i, column := range columns {
+			widths[i] = max(widths[i], utf8.RuneCountInString(column.cell(row)))
 		}
 	}
-
-	ruleWidth := 2 * (len(widths) - 1)
-	for _, width := range widths {
-		ruleWidth += width
+	head := formatLine(header, widths, "", "", color)
+	rule := strings.Repeat("─", utf8.RuneCountInString(head))
+	b.WriteString(head + "\n" + rule + "\n")
+	for _, row := range report.Rows {
+		b.WriteString(formatLine(cells(row), widths, shadeFor(row, rowShadeYellow, rowShadeGreen), "", color) + "\n")
 	}
-	rule := strings.Repeat("─", ruleWidth)
-	b.WriteString(formatLine(header, widths, color) + "\n" + rule + "\n")
-	for _, l := range body[:len(body)-1] {
-		b.WriteString(formatLine(l, widths, color) + "\n")
-	}
-	b.WriteString(rule + "\n" + formatLine(body[len(body)-1], widths, color) + "\n")
-
+	b.WriteString(rule + "\n" + formatLine(cells(report.Total), widths, shadeFor(report.Total, totalShadeYellow, totalShadeGreen), bold, color) + "\n")
 	var warnings []string
 	for _, warning := range report.Warnings {
 		if text := warningText(warning); text != "" {
@@ -104,9 +91,7 @@ func Attendance(w io.Writer, report *librus.Report, title string, color bool) er
 		b.WriteString("\n" + strings.Join(warnings, "\n") + "\n")
 	}
 	b.WriteString("\n" + footer + "\n")
-
-	_, err := io.WriteString(w, b.String())
-	return err
+	return emit(w, b.String())
 }
 
 func plural(n int, one, few, many string) string {
@@ -160,12 +145,6 @@ func shadeFor(row librus.Row, yellowFrom, greenFrom int) string {
 	}
 }
 
-type line struct {
-	cells  []string
-	shade  string
-	bolded bool
-}
-
 func cells(row librus.Row) []string {
 	out := make([]string, len(columns))
 	for i, column := range columns {
@@ -174,24 +153,18 @@ func cells(row librus.Row) []string {
 	return out
 }
 
-func formatLine(l line, widths []int, color bool) string {
-	parts := make([]string, len(l.cells))
-	for i, cell := range l.cells {
-		shade := ""
+func formatLine(cells []string, widths []int, shade, code string, color bool) string {
+	parts := make([]string, len(cells))
+	for i, cell := range cells {
+		cellShade := ""
 		if columns[i].shade {
-			shade = l.shade
+			cellShade = shade
 		}
-		pad := strings.Repeat(" ", max(0, widths[i]-utf8.RuneCountInString(cell)))
+		format := "%*s"
 		if i == 0 {
-			cell += pad
-		} else {
-			cell = pad + cell
+			format = "%-*s"
 		}
-		parts[i] = paint(cell, shade, color)
-	}
-	code := ""
-	if l.bolded {
-		code = bold
+		parts[i] = paint(fmt.Sprintf(format, widths[i], cell), cellShade, color)
 	}
 	return paint(strings.Join(parts, "  "), code, color)
 }
@@ -201,4 +174,9 @@ func paint(s, code string, enabled bool) string {
 		return s
 	}
 	return code + s + reset
+}
+
+func emit(w io.Writer, s string) error {
+	_, err := io.WriteString(w, s)
+	return err
 }
