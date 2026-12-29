@@ -1,14 +1,19 @@
-# NOTICE
+# Notice
 
-## Copyright
+Copyright (C) 2026 Ren (jotaroxyz).
 
-librus-cli
-Copyright (c) 2026 Ren (https://github.com/jotaroxyz)
+librus-cli is free software licensed under the MIT License. You may use, copy,
+modify, and distribute it under the terms of that license. The full license
+text is in [LICENSE](LICENSE).
 
-The original source code, documentation, and other original materials in this
-repository are the work of Ren. Copyright in those materials remains with Ren.
-The [MIT License](LICENSE) grants permission to use, copy, modify, and
-distribute the project; it does not transfer copyright ownership.
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the MIT License for more details.
+
+We do not consent to the use of this project's source code, documentation,
+issues, pull requests, or other materials for training, fine-tuning, or
+evaluating machine-learning models. This statement reflects the author's
+preference and does not modify the project's license.
 
 ## Third-party software
 
