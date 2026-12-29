@@ -3,6 +3,8 @@
 [![Downloads](https://img.shields.io/github/downloads/jotaroxyz/olsztyn-librus-cli/total?style=for-the-badge&logo=github)](https://github.com/jotaroxyz/olsztyn-librus-cli/releases/latest)
 [![Release](https://img.shields.io/github/v/release/jotaroxyz/olsztyn-librus-cli?style=for-the-badge&logo=github)](https://github.com/jotaroxyz/olsztyn-librus-cli/releases/latest/)
 
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=kofi&logoColor=white&style=for-the-badge)](https://ko-fi.com/jotaroxyz)
+
 Nieoficjalne CLI do Librusa dla wariantu olsztyńskiego (`synergia.edukacja.olsztyn.eu`).
 
 ## Wymagania
